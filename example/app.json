@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "BiometricSignature Example",
+    "slug": "react-native-biometric-signature-example",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "biometricsignature.example",
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "Use Face ID to create biometric signatures in the example app."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "package": "biometricsignature.example"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "react-native-biometric-signature",
+        {
+          "faceIDUsageDescription": "Use Face ID to create biometric signatures in the example app."
+        }
+      ]
+    ]
+  }
+}

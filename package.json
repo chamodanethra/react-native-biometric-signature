@@ -1,0 +1,177 @@
+{
+  "name": "react-native-biometric-signature",
+  "version": "1.0.0",
+  "description": "React Native biometric key creation, signing, authentication prompts, and decryption for iOS and Android.",
+  "main": "./lib/commonjs/index.js",
+  "module": "./lib/module/index.js",
+  "types": "./lib/typescript/commonjs/src/index.d.ts",
+  "react-native": "./src/index.ts",
+  "source": "./src/index.ts",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "react-native": "./src/index.ts",
+      "import": {
+        "types": "./lib/typescript/module/src/index.d.ts",
+        "default": "./lib/module/index.js"
+      },
+      "require": {
+        "types": "./lib/typescript/commonjs/src/index.d.ts",
+        "default": "./lib/commonjs/index.js"
+      },
+      "default": "./lib/module/index.js"
+    },
+    "./app.plugin": "./app.plugin.js",
+    "./app.plugin.js": "./app.plugin.js",
+    "./plugin": "./app.plugin.js",
+    "./plugin/withBiometricSignature": "./plugin/withBiometricSignature.js",
+    "./plugin/withBiometricSignature.js": "./plugin/withBiometricSignature.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "lib",
+    "android",
+    "ios",
+    "plugin",
+    "app.plugin.js",
+    "*.podspec",
+    "react-native.config.js",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "!ios/build",
+    "!android/build",
+    "!android/app/build",
+    "!android/generated",
+    "!ios/generated",
+    "!android/gradle",
+    "!android/gradlew",
+    "!android/gradlew.bat",
+    "!android/local.properties",
+    "!**/__tests__",
+    "!**/__fixtures__",
+    "!**/__mocks__",
+    "!**/.*"
+  ],
+  "scripts": {
+    "build": "bob build",
+    "clean": "del-cli lib",
+    "example": "npm --workspace example run start",
+    "example:android": "npm --workspace example run android",
+    "example:ios": "npm --workspace example run ios",
+    "lint": "eslint \"**/*.{js,cjs,mjs,ts,tsx}\"",
+    "prepare": "bob build",
+    "test": "jest",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [
+    "react-native",
+    "biometrics",
+    "biometric",
+    "signature",
+    "cryptography",
+    "keystore",
+    "keychain",
+    "faceid",
+    "touchid",
+    "android-biometric",
+    "expo"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chamodanethra/react-native-biometric-signature.git"
+  },
+  "author": "chamodanethra <chamodananayakkara@gmail.com> (https://github.com/chamodanethra)",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/chamodanethra/react-native-biometric-signature/issues"
+  },
+  "homepage": "https://github.com/chamodanethra/react-native-biometric-signature#readme",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/"
+  },
+  "peerDependencies": {
+    "@expo/config-plugins": ">=9",
+    "react": ">=18.2.0",
+    "react-native": ">=0.74 <1.0"
+  },
+  "peerDependenciesMeta": {
+    "@expo/config-plugins": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@eslint/compat": "^2.0.3",
+    "@eslint/eslintrc": "^3.3.5",
+    "@eslint/js": "^9.39.4",
+    "@react-native/babel-preset": "0.83.6",
+    "@react-native/eslint-config": "0.83.6",
+    "@types/jest": "^29.5.14",
+    "@types/react": "^19.2.0",
+    "@types/react-test-renderer": "^19.1.0",
+    "babel-jest": "^29.7.0",
+    "del-cli": "^7.0.0",
+    "eslint": "^9.39.4",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-prettier": "^5.5.5",
+    "eslint-plugin-react-native": "^5.0.0",
+    "jest": "^29.7.0",
+    "prettier": "^3.8.1",
+    "react": "19.2.0",
+    "react-native": "0.83.6",
+    "react-native-builder-bob": "0.41.0",
+    "react-test-renderer": "19.2.0",
+    "typescript": "^5.6.3"
+  },
+  "workspaces": [
+    "example"
+  ],
+  "packageManager": "npm@11.6.2",
+  "react-native-builder-bob": {
+    "source": "src",
+    "output": "lib",
+    "targets": [
+      [
+        "commonjs",
+        {
+          "esm": true
+        }
+      ],
+      [
+        "module",
+        {
+          "esm": true
+        }
+      ],
+      [
+        "typescript",
+        {
+          "project": "tsconfig.build.json"
+        }
+      ]
+    ]
+  },
+  "codegenConfig": {
+    "name": "BiometricSignatureSpec",
+    "type": "modules",
+    "jsSrcsDir": "src/specs",
+    "outputDir": {
+      "android": "android/generated",
+      "ios": "ios/generated"
+    },
+    "android": {
+      "javaPackageName": "com.biometricsignature"
+    }
+  },
+  "expo": {
+    "plugin": "./app.plugin.js"
+  },
+  "prettier": {
+    "quoteProps": "consistent",
+    "singleQuote": true,
+    "tabWidth": 2,
+    "trailingComma": "es5",
+    "useTabs": false
+  }
+}

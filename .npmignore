@@ -1,0 +1,15 @@
+example
+__tests__
+jest
+*.log
+*.tgz
+node_modules
+.npm-cache
+.yarn
+.yarnrc.yml
+android/build
+android/app/build
+android/generated
+ios/generated
+ios/build
+lib/typescript/tsconfig.tsbuildinfo
