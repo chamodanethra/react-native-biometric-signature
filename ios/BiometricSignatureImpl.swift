@@ -5,11 +5,25 @@ import Security
 
 @objc(BiometricSignatureImpl)
 final class BiometricSignatureImpl: NSObject {
-  private let defaultKeyAlias = "com.visionflutter.biometric_signature.default_key"
-  private let defaultAliasPrefix = "com.visionflutter.biometric_signature"
+  // Storage layout aligned with the Flutter `biometric_signature` plugin so
+  // that two apps under the same iOS Team ID + Bundle ID can read each
+  // other's Keychain entries and produce byte-identical RSA signatures.
+  //
+  //   - SE EC key (used for both EC-only signing and RSA-hybrid wrapping):
+  //       kSecClassKey, kSecAttrApplicationTag = ecKeyTag(alias)
+  //       (e.g. "com.visionflutter.eckey" or "com.visionflutter.eckey_<user>")
+  //   - Wrapped RSA blob (RSA-hybrid mode only):
+  //       kSecClassGenericPassword, kSecAttrService = kSecAttrAccount = alias
+  //       (e.g. "biometric_key" or "biometric_key_<user>")
+  //
+  // Mirrors Flutter Constants.biometricKeyAlias / Constants.ecKeyAlias.
+  private let defaultKeyAlias = "biometric_key"
+  private let keyAliasPrefix = "biometric_key_"
+  private let defaultEcKeyTag = "com.visionflutter.eckey"
+  private let ecKeyTagPrefix = "com.visionflutter.eckey_"
+  // Legacy prefixes still referenced when sweeping stale entries on upgrade.
+  private let legacyDefaultAliasPrefix = "com.visionflutter.biometric_signature"
   private let decryptAliasSuffix = ".decrypt"
-  private let rsaWrapAliasSuffix = ".rsa_wrap"
-  private let wrappedRsaPrivateKeySuffix = ".wrapped_rsa_private_key"
   private let defaults = UserDefaults.standard
   private let managedAliasesKey = "react_native_biometric_signature.managed_aliases"
   private let metadataPrefix = "react_native_biometric_signature.metadata"
@@ -63,13 +77,33 @@ final class BiometricSignatureImpl: NSObject {
       }
 
       let requestedMode = signatureType == "rsa" ? "hybridRsa" : "ec"
-      let signingMetadata: KeyMetadata
+      var signingMetadata: KeyMetadata
       if
         let metadata = loadMetadata(alias),
         metadata.mode == requestedMode,
         keyMaterialExists(alias: alias, metadata: metadata)
       {
-        signingMetadata = metadata
+        // Reuse the existing entry — preserves keys created by a sibling
+        // app (Flutter or older RN install) under the same applicationID /
+        // Team ID + Bundle ID. If the cache is empty (synthesized from a
+        // Keychain probe), populate the public key now so the response
+        // includes it. For RSA-hybrid this requires a biometric unwrap.
+        if metadata.publicKeyData.isEmpty {
+          let prompt = promptMessage ?? "Authenticate to register the existing key"
+          let privateKey: SecKey?
+          if metadata.mode == "hybridRsa" {
+            privateKey = try unwrapHybridRsaPrivateKey(alias: alias, prompt: prompt)
+          } else {
+            privateKey = try copyPrivateKey(alias: alias, prompt: nil, allowUI: false)
+          }
+          if let privateKey {
+            signingMetadata = hydratePublicKey(metadata: metadata, alias: alias, privateKey: privateKey)
+          } else {
+            signingMetadata = metadata
+          }
+        } else {
+          signingMetadata = metadata
+        }
       } else {
         if signatureType == "rsa" {
           signingMetadata = try createHybridRsaKey(
@@ -181,8 +215,21 @@ final class BiometricSignatureImpl: NSObject {
         "authenticationType": "biometric",
       ]
       putEncodedBytes(signature, into: &result, format: signatureFormat, stringKey: "signature", bytesKey: "signatureBytes")
+      // Hydrate metadata's publicKey from the actual SecKey we just signed
+      // with. This covers two cases:
+      //   1) cached metadata already has the key — hydratePublicKey is a no-op
+      //   2) the metadata was synthesized from a Keychain probe (e.g. the
+      //      key was created by the sibling Flutter app) — derive and cache
+      //      the SPKI bytes now so subsequent calls are cheaper.
+      // If we have no metadata at all (cache miss + no Keychain entry, which
+      // shouldn't happen on this code path) fall back to deriving inline.
       if let metadata {
-        putPublicKey(metadata.publicKeyData, into: &result, format: keyFormat, stringKey: "publicKey", bytesKey: "publicKeyBytes")
+        let hydrated = hydratePublicKey(metadata: metadata, alias: alias, privateKey: privateKey)
+        if !hydrated.publicKeyData.isEmpty {
+          putPublicKey(hydrated.publicKeyData, into: &result, format: keyFormat, stringKey: "publicKey", bytesKey: "publicKeyBytes")
+        }
+      } else if let derived = try? publicKeyData(for: privateKey, signatureType: algorithm.name == rsaSignatureAlgorithm ? "rsa" : "ec") {
+        putPublicKey(derived, into: &result, format: keyFormat, stringKey: "publicKey", bytesKey: "publicKeyBytes")
       }
       resolve(result)
     } catch {
@@ -253,13 +300,12 @@ final class BiometricSignatureImpl: NSObject {
   ) {
     let alias = normalizeAlias(keyAlias)
     let removedSigningKey = deleteKey(alias)
-    let removedWrappingKey = deleteKey(rsaWrapAlias(alias))
     let removedDecryptingKey = deleteKey(decryptAlias(alias))
-    let removedWrappedRsaKey = deleteGenericData(wrappedRsaPrivateKeyAlias(alias))
+    let removedWrappedRsaKey = deleteWrappedRsaBlob(alias: alias)
     removeMetadata(alias)
     removeMetadata(decryptAlias(alias))
     forgetAlias(alias)
-    resolve(removedSigningKey || removedWrappingKey || removedDecryptingKey || removedWrappedRsaKey)
+    resolve(removedSigningKey || removedDecryptingKey || removedWrappedRsaKey)
   }
 
   @objc(deleteAllKeys:rejecter:)
@@ -269,13 +315,15 @@ final class BiometricSignatureImpl: NSObject {
   ) {
     managedAliases().forEach { alias in
       _ = deleteKey(alias)
-      _ = deleteKey(rsaWrapAlias(alias))
       _ = deleteKey(decryptAlias(alias))
-      _ = deleteGenericData(wrappedRsaPrivateKeyAlias(alias))
+      _ = deleteWrappedRsaBlob(alias: alias)
       removeMetadata(alias)
       removeMetadata(decryptAlias(alias))
     }
-    managedAliases().filter { $0.hasPrefix(defaultAliasPrefix) }.forEach { alias in
+    // Sweep any orphans left behind by older versions of this plugin that
+    // stored keys under the legacy "com.visionflutter.biometric_signature.*"
+    // alias prefix and didn't get migrated into the managed-aliases set.
+    managedAliases().filter { $0.hasPrefix(legacyDefaultAliasPrefix) }.forEach { alias in
       _ = deleteKey(alias)
       removeMetadata(alias)
     }
@@ -303,12 +351,31 @@ final class BiometricSignatureImpl: NSObject {
     }
 
     if let metadata {
-      result["algorithm"] = metadata.algorithm
-      result["keySize"] = metadata.keySize
-      result["isHybridMode"] = metadata.isHybridMode
-      putPublicKey(metadata.publicKeyData, into: &result, format: keyFormat, stringKey: "publicKey", bytesKey: "publicKeyBytes")
+      // For EC mode, hydrate synthesized metadata in place — SecKeyCopyPublicKey
+      // on an SE key does not require biometric auth, so this is free and gives
+      // callers a complete response even on the first read after a Flutter app
+      // created the key. For RSA-hybrid we cannot hydrate without unwrapping
+      // (biometric), so leave publicKey absent until createSignature triggers
+      // the prompt naturally.
+      let hydrated: KeyMetadata
+      if metadata.publicKeyData.isEmpty && metadata.mode == "ec" {
+        if let ecKey = try? copyPrivateKey(alias: alias, prompt: nil, allowUI: false) {
+          hydrated = hydratePublicKey(metadata: metadata, alias: alias, privateKey: ecKey)
+        } else {
+          hydrated = metadata
+        }
+      } else {
+        hydrated = metadata
+      }
 
-      if let decryptingPublicKeyData = metadata.decryptingPublicKeyData {
+      result["algorithm"] = hydrated.algorithm
+      result["keySize"] = hydrated.keySize
+      result["isHybridMode"] = hydrated.isHybridMode
+      if !hydrated.publicKeyData.isEmpty {
+        putPublicKey(hydrated.publicKeyData, into: &result, format: keyFormat, stringKey: "publicKey", bytesKey: "publicKeyBytes")
+      }
+
+      if let decryptingPublicKeyData = hydrated.decryptingPublicKeyData {
         putPublicKey(
           decryptingPublicKeyData,
           into: &result,
@@ -316,18 +383,15 @@ final class BiometricSignatureImpl: NSObject {
           stringKey: "decryptingPublicKey",
           bytesKey: "decryptingPublicKeyBytes"
         )
-        result["decryptingAlgorithm"] = metadata.decryptingAlgorithm
-        result["decryptingKeySize"] = metadata.decryptingKeySize
+        result["decryptingAlgorithm"] = hydrated.decryptingAlgorithm
+        result["decryptingKeySize"] = hydrated.decryptingKeySize
       }
     }
 
     if checkValidity {
       do {
-        if metadata?.mode == "hybridRsa" {
-          _ = try copyPrivateKey(alias: rsaWrapAlias(alias), prompt: nil, allowUI: false)
-        } else {
-          _ = try copyPrivateKey(alias: alias, prompt: nil, allowUI: false)
-        }
+        // EC and RSA-hybrid both gate on the same SE EC key entry now.
+        _ = try copyPrivateKey(alias: alias, prompt: nil, allowUI: false)
         result["isValid"] = true
       } catch let error as NSError where error.code == Int(errSecInteractionNotAllowed) {
         result["isValid"] = true
@@ -402,12 +466,13 @@ final class BiometricSignatureImpl: NSObject {
     invalidatedByEnrollment: Bool,
     enableDecryption: Bool
   ) throws -> KeyMetadata {
+    // Wipe both the SE EC key (which doubles as the wrap key under the
+    // Flutter scheme — single key, two purposes) and any prior wrapped blob.
     deleteKey(alias)
-    deleteKey(rsaWrapAlias(alias))
-    _ = deleteGenericData(wrappedRsaPrivateKeyAlias(alias))
+    _ = deleteWrappedRsaBlob(alias: alias)
 
     let wrappingKey = try createKey(
-      alias: rsaWrapAlias(alias),
+      alias: alias,
       keyType: kSecAttrKeyTypeECSECPrimeRandom,
       keySize: 256,
       useSecureEnclave: true,
@@ -433,7 +498,7 @@ final class BiometricSignatureImpl: NSObject {
       throw error?.takeRetainedValue() as Error? ?? BiometricSignatureError.operationFailed
     }
 
-    try saveGenericData(wrappedPrivateKey, alias: wrappedRsaPrivateKeyAlias(alias))
+    try saveWrappedRsaBlob(wrappedPrivateKey, alias: alias)
 
     let metadata = KeyMetadata(
       publicKeyData: rsaPublicKeyData,
@@ -497,7 +562,7 @@ final class BiometricSignatureImpl: NSObject {
 
     let privateKeyAttributes: [String: Any] = [
       kSecAttrIsPermanent as String: true,
-      kSecAttrApplicationTag as String: tagData(alias),
+      kSecAttrApplicationTag as String: ecKeyTag(alias),
       kSecAttrAccessControl as String: access,
     ]
 
@@ -526,7 +591,7 @@ final class BiometricSignatureImpl: NSObject {
   ) throws -> SecKey? {
     var query: [String: Any] = [
       kSecClass as String: kSecClassKey,
-      kSecAttrApplicationTag as String: tagData(alias),
+      kSecAttrApplicationTag as String: ecKeyTag(alias),
       kSecReturnRef as String: true,
     ]
 
@@ -586,10 +651,13 @@ final class BiometricSignatureImpl: NSObject {
   }
 
   private func unwrapHybridRsaPrivateKey(alias: String, prompt: String) throws -> SecKey? {
-    guard let wrappedPrivateKey = loadGenericData(alias: wrappedRsaPrivateKeyAlias(alias)) else {
+    guard let wrappedPrivateKey = loadWrappedRsaBlob(alias: alias) else {
       return nil
     }
-    guard let wrappingKey = try copyPrivateKey(alias: rsaWrapAlias(alias), prompt: prompt, allowUI: true) else {
+    // The SE EC key is stored under `alias` (same tag as the EC-only signing
+    // key) and serves as the wrap key — matches Flutter's "single EC key,
+    // two purposes" layout.
+    guard let wrappingKey = try copyPrivateKey(alias: alias, prompt: prompt, allowUI: true) else {
       return nil
     }
 
@@ -631,12 +699,17 @@ final class BiometricSignatureImpl: NSObject {
 
   private func keyMaterialExists(alias: String, metadata: KeyMetadata?) -> Bool {
     guard let metadata else {
+      // No cached metadata. Probe the Keychain for a Flutter-compat layout:
+      // either an SE EC key alone (EC-only mode) or an SE EC key plus a
+      // wrapped RSA blob (RSA-hybrid mode). Either counts as "exists".
       return keyExists(alias)
     }
 
     if metadata.mode == "hybridRsa" {
-      return keyExists(rsaWrapAlias(alias)) &&
-        loadGenericData(alias: wrappedRsaPrivateKeyAlias(alias)) != nil
+      // Same SE EC key satisfies both EC-only and RSA-hybrid checks; the
+      // distinguishing artifact for hybrid mode is the presence of the
+      // wrapped RSA blob.
+      return keyExists(alias) && loadWrappedRsaBlob(alias: alias) != nil
     }
 
     return keyExists(alias)
@@ -645,7 +718,7 @@ final class BiometricSignatureImpl: NSObject {
   private func keyExists(_ alias: String) -> Bool {
     let query: [String: Any] = [
       kSecClass as String: kSecClassKey,
-      kSecAttrApplicationTag as String: tagData(alias),
+      kSecAttrApplicationTag as String: ecKeyTag(alias),
       kSecReturnAttributes as String: true,
       kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
     ]
@@ -658,17 +731,25 @@ final class BiometricSignatureImpl: NSObject {
   private func deleteKey(_ alias: String) -> Bool {
     let query: [String: Any] = [
       kSecClass as String: kSecClassKey,
-      kSecAttrApplicationTag as String: tagData(alias),
+      kSecAttrApplicationTag as String: ecKeyTag(alias),
     ]
     let status = SecItemDelete(query as CFDictionary)
     return status == errSecSuccess
   }
 
-  private func saveGenericData(_ data: Data, alias: String) throws {
-    _ = deleteGenericData(alias)
+  // MARK: - Wrapped RSA blob storage (Flutter-compatible)
+  //
+  // Flutter stores the ECIES-encrypted RSA private key as a
+  // kSecClassGenericPassword item with kSecAttrService == kSecAttrAccount ==
+  // biometricKeyAlias(alias). Mirror that exact shape so the RN app can read
+  // a blob created by the Flutter app (and vice versa) when both apps share
+  // a Keychain access group (same Team ID + Bundle ID).
+
+  private func saveWrappedRsaBlob(_ data: Data, alias: String) throws {
+    _ = deleteWrappedRsaBlob(alias: alias)
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: metadataPrefix,
+      kSecAttrService as String: alias,
       kSecAttrAccount as String: alias,
       kSecValueData as String: data,
       kSecAttrAccessible as String: kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
@@ -679,12 +760,13 @@ final class BiometricSignatureImpl: NSObject {
     }
   }
 
-  private func loadGenericData(alias: String) -> Data? {
+  private func loadWrappedRsaBlob(alias: String) -> Data? {
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: metadataPrefix,
+      kSecAttrService as String: alias,
       kSecAttrAccount as String: alias,
       kSecReturnData as String: true,
+      kSecMatchLimit as String: kSecMatchLimitOne,
     ]
     var item: CFTypeRef?
     let status = SecItemCopyMatching(query as CFDictionary, &item)
@@ -695,10 +777,10 @@ final class BiometricSignatureImpl: NSObject {
   }
 
   @discardableResult
-  private func deleteGenericData(_ alias: String) -> Bool {
+  private func deleteWrappedRsaBlob(alias: String) -> Bool {
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: metadataPrefix,
+      kSecAttrService as String: alias,
       kSecAttrAccount as String: alias,
     ]
     return SecItemDelete(query as CFDictionary) == errSecSuccess
@@ -926,27 +1008,48 @@ final class BiometricSignatureImpl: NSObject {
   }
 
   private func normalizeAlias(_ keyAlias: String?) -> String {
-    guard let keyAlias, !keyAlias.isEmpty else {
-      return defaultKeyAlias
+    // Mirror Flutter `Constants.biometricKeyAlias`:
+    //   nil/empty  → "biometric_key"
+    //   "<user>"   → "biometric_key_<user>"
+    // The returned string is used as the JS-facing identifier, the
+    // UserDefaults cache key, and the Keychain service/account for the
+    // wrapped RSA blob. Idempotent: a string already in the Flutter shape
+    // is passed through verbatim so callers from a Flutter-aware client
+    // don't double-prefix.
+    guard let raw = keyAlias, !raw.isEmpty else { return defaultKeyAlias }
+    if raw == defaultKeyAlias || raw.hasPrefix(keyAliasPrefix) {
+      return raw
     }
-
-    return keyAlias
+    return "\(keyAliasPrefix)\(raw)"
   }
 
   private func decryptAlias(_ alias: String) -> String {
     "\(alias)\(decryptAliasSuffix)"
   }
 
-  private func rsaWrapAlias(_ alias: String) -> String {
-    "\(alias)\(rsaWrapAliasSuffix)"
-  }
-
-  private func wrappedRsaPrivateKeyAlias(_ alias: String) -> String {
-    "\(alias)\(wrappedRsaPrivateKeySuffix)"
-  }
-
-  private func tagData(_ alias: String) -> Data {
-    Data(alias.utf8)
+  /// Flutter-compatible `kSecAttrApplicationTag` bytes for the Secure-Enclave
+  /// EC key. Mirrors Flutter `Constants.ecKeyAlias`.
+  ///
+  /// Map:
+  ///   "biometric_key"        → "com.visionflutter.eckey"
+  ///   "biometric_key_<user>" → "com.visionflutter.eckey_<user>"
+  ///   anything else (legacy) → the alias bytes verbatim, so old entries
+  ///                            from a prior install of this plugin still
+  ///                            satisfy `keyExists` long enough to be
+  ///                            cleaned up via `deleteAllKeys`.
+  ///
+  /// A single SE EC key serves two purposes — EC-only signing and
+  /// RSA-hybrid wrapping — exactly as Flutter does. There is no separate
+  /// "wrap key" entry on disk.
+  private func ecKeyTag(_ normalizedAlias: String) -> Data {
+    if normalizedAlias == defaultKeyAlias {
+      return Data(defaultEcKeyTag.utf8)
+    }
+    if normalizedAlias.hasPrefix(keyAliasPrefix) {
+      let user = String(normalizedAlias.dropFirst(keyAliasPrefix.count))
+      return Data("\(ecKeyTagPrefix)\(user)".utf8)
+    }
+    return Data(normalizedAlias.utf8)
   }
 
   private func rememberAlias(_ alias: String) {
@@ -969,12 +1072,86 @@ final class BiometricSignatureImpl: NSObject {
     defaults.set(metadata.dictionary, forKey: metadataKey(alias))
   }
 
+  /// Returns cached metadata if present; otherwise synthesizes a placeholder
+  /// from the Keychain layout (which lets us operate on keys created by the
+  /// Flutter `biometric_signature` plugin under a shared Team ID + Bundle ID).
+  ///
+  /// Synthesized metadata has `publicKeyData == Data()` because deriving the
+  /// RSA public key requires a biometric unwrap. Callers that need the public
+  /// key must call `hydratePublicKey(...)` once they have a SecKey in hand.
   private func loadMetadata(_ alias: String) -> KeyMetadata? {
-    guard let dictionary = defaults.dictionary(forKey: metadataKey(alias)) else {
-      return nil
+    if let dictionary = defaults.dictionary(forKey: metadataKey(alias)),
+       let cached = KeyMetadata(dictionary: dictionary) {
+      return cached
+    }
+    return synthesizeMetadataFromKeychain(alias: alias)
+  }
+
+  /// Probe Keychain for Flutter-compatible entries and return a default
+  /// metadata struct. Detection rules:
+  ///
+  ///   - Wrapped RSA blob present (kSecClassGenericPassword,
+  ///     service == account == alias) + SE EC key present
+  ///                                                   → RSA-hybrid mode
+  ///   - SE EC key present (kSecClassKey, ecKeyTag) only
+  ///                                                   → EC-only mode
+  ///   - Neither                                       → nil
+  private func synthesizeMetadataFromKeychain(alias: String) -> KeyMetadata? {
+    let ecKeyPresent = keyExists(alias)
+    let blobPresent = loadWrappedRsaBlob(alias: alias) != nil
+
+    if ecKeyPresent && blobPresent {
+      return KeyMetadata(
+        publicKeyData: Data(),
+        algorithm: rsaSignatureAlgorithm,
+        keySize: 2048,
+        isHybridMode: true,
+        decryptingPublicKeyData: nil,
+        decryptingAlgorithm: nil,
+        decryptingKeySize: nil,
+        mode: "hybridRsa"
+      )
     }
 
-    return KeyMetadata(dictionary: dictionary)
+    if ecKeyPresent {
+      return KeyMetadata(
+        publicKeyData: Data(),
+        algorithm: ecdsaSignatureAlgorithm,
+        keySize: 256,
+        isHybridMode: false,
+        decryptingPublicKeyData: nil,
+        decryptingAlgorithm: nil,
+        decryptingKeySize: nil,
+        mode: "ec"
+      )
+    }
+
+    return nil
+  }
+
+  /// Derive and cache the public-key bytes for a metadata record whose
+  /// `publicKeyData` was synthesized empty. Idempotent — returns the existing
+  /// bytes if already populated.
+  ///
+  /// For EC mode the SecKey is the SE key itself (no biometric needed for
+  /// `SecKeyCopyPublicKey`). For RSA-hybrid the caller has already performed
+  /// the biometric unwrap and holds the in-memory RSA private SecKey.
+  private func hydratePublicKey(
+    metadata: KeyMetadata,
+    alias: String,
+    privateKey: SecKey
+  ) -> KeyMetadata {
+    if !metadata.publicKeyData.isEmpty {
+      return metadata
+    }
+    let signatureType = metadata.mode == "hybridRsa" ? "rsa" : "ec"
+    guard let derived = try? publicKeyData(for: privateKey, signatureType: signatureType) else {
+      return metadata
+    }
+    var hydrated = metadata
+    hydrated.publicKeyData = derived
+    saveMetadata(hydrated, alias: alias)
+    return hydrated
   }
 
   private func removeMetadata(_ alias: String) {

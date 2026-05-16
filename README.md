@@ -192,7 +192,7 @@ What the plugin does:
 | When does the prompt fire? | On every key-bound signing / decryption call. `simplePrompt` triggers a standalone prompt with no key operation.                                         |
 | Key invalidation           | If `setInvalidatedByBiometricEnrollment: true` (default off for now — opt-in), adding or removing biometrics invalidates the key.                        |
 | Backup / sync              | Keys are **non-exportable** and **non-syncable**. Replacing a device means re-enrolling. This is by design — it makes possession of the key device-bound. |
-| Default key alias          | `com.visionflutter.biometric_signature.default_key`. Override with a per-feature alias (e.g. `auth-key`, `payment-key`) for clean revocation.            |
+| Default key alias          | `biometric_key` (matches the Flutter `biometric_signature` plugin for cross-plugin key sharing under the same applicationID / Team ID + Bundle ID). Override with a per-feature alias (e.g. `auth-key`, `payment-key`) for clean revocation. |
 | Algorithms                 | ECDSA P-256 with SHA-256 (default), or RSA-2048 PKCS#1 v1.5 + RSA-OAEP-SHA256 for decryption (no SHA-1 allowed).                                          |
 
 **You're responsible for the verification side.** This package gives you cryptographically strong proof of "the user authenticated on the device that holds this key". Pair it with a challenge-response handshake on your server — see the next section.
@@ -374,7 +374,7 @@ Alias for `biometricAuthAvailable()`. Convenience export for codebases coming fr
 
 Creates (or returns) a biometric-bound signing keypair. Optionally creates a paired decrypting key.
 
-**Defaults:** `keyAlias = "com.visionflutter.biometric_signature.default_key"`, `keyFormat = "pem"`, `signatureType = "ecdsa"`.
+**Defaults:** `keyAlias = "biometric_key"`, `keyFormat = "pem"`, `signatureType = "ecdsa"`.
 
 **Config (`CreateKeysConfig`):**
 

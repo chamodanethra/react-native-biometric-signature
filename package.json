@@ -1,6 +1,6 @@
 {
   "name": "react-native-biometric-signature",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "React Native biometric key creation, signing, authentication prompts, and decryption for iOS and Android.",
   "main": "./lib/commonjs/index.js",
   "module": "./lib/module/index.js",

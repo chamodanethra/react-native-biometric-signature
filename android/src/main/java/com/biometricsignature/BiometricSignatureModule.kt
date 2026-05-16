@@ -513,8 +513,18 @@ class BiometricSignatureModule(reactContext: ReactApplicationContext) :
           val store = keyStore
           val aliases = managedAliases().toMutableSet()
           store.aliases().iterator().forEach { alias ->
-            if (alias.startsWith(DEFAULT_ALIAS_PREFIX)) {
-              aliases.add(alias.removeSuffix(DECRYPT_ALIAS_SUFFIX))
+            // Match both Flutter-compatible aliases ("biometric_key",
+            // "biometric_key_<user>") and any legacy entries still hanging
+            // around under the old DEFAULT_ALIAS_PREFIX from an older
+            // install of this RN plugin.
+            val isManaged = alias == DEFAULT_KEY_ALIAS ||
+              alias.startsWith(USER_ALIAS_PREFIX) ||
+              alias.startsWith(DEFAULT_ALIAS_PREFIX)
+            if (isManaged) {
+              val base = alias
+                .removeSuffix(DECRYPT_ALIAS_SUFFIX)
+                .removeSuffix(HYBRID_EC_WRAP_SUFFIX)
+              aliases.add(base)
             }
           }
 
@@ -1220,7 +1230,16 @@ class BiometricSignatureModule(reactContext: ReactApplicationContext) :
   }
 
   private fun normalizeAlias(keyAlias: String?): String {
-    return keyAlias?.takeIf { it.isNotBlank() } ?: DEFAULT_KEY_ALIAS
+    val trimmed = keyAlias?.takeIf { it.isNotBlank() } ?: return DEFAULT_KEY_ALIAS
+    // Mirror Flutter `biometricKeyAlias`: user-supplied "foo" maps to
+    // "biometric_key_foo" in the AndroidKeyStore. Caller-supplied aliases
+    // that already carry the Flutter prefix are passed through verbatim so
+    // we don't double-prefix on a re-call from a Flutter-aware client.
+    return if (trimmed == DEFAULT_KEY_ALIAS || trimmed.startsWith(USER_ALIAS_PREFIX)) {
+      trimmed
+    } else {
+      "$USER_ALIAS_PREFIX$trimmed"
+    }
   }
 
   private fun decryptAlias(alias: String): String {
@@ -1298,7 +1317,12 @@ class BiometricSignatureModule(reactContext: ReactApplicationContext) :
   companion object {
     const val NAME = NativeBiometricSignatureSpec.NAME
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-    private const val DEFAULT_KEY_ALIAS = "com.visionflutter.biometric_signature.default_key"
+    // Default KeyStore alias and user-alias prefix chosen for byte-compatibility
+    // with the Flutter `biometric_signature` plugin (Constants.kt:6-13).
+    // Both plugins must agree so that two apps sharing the same applicationID
+    // and signing certificate can read each other's key material.
+    private const val DEFAULT_KEY_ALIAS = "biometric_key"
+    private const val USER_ALIAS_PREFIX = "biometric_key_"
     private const val DEFAULT_ALIAS_PREFIX = "com.visionflutter.biometric_signature"
     private const val DEFAULT_SIGNATURE_TYPE = "ecdsa"
     private const val DECRYPT_ALIAS_SUFFIX = ".decrypt"

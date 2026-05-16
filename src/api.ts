@@ -19,8 +19,11 @@ import type {
   SignatureType,
 } from './types';
 
-export const DEFAULT_KEY_ALIAS =
-  'com.visionflutter.biometric_signature.default_key';
+// Matches the Flutter `biometric_signature` plugin's default alias so that
+// two apps under the same applicationID (Android) or Team ID + Bundle ID
+// (iOS) can share key material. See CHANGELOG.md > 2.0.0 for the breaking
+// change note.
+export const DEFAULT_KEY_ALIAS = 'biometric_key';
 export const DEFAULT_KEY_FORMAT: KeyFormat = 'pem';
 export const DEFAULT_SIGNATURE_FORMAT: SignatureFormat = 'base64';
 export const DEFAULT_PAYLOAD_FORMAT: PayloadFormat = 'base64';
