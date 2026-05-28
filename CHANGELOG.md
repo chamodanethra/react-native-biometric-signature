@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.0.1
+
+### Fixed
+
+- **`allowDeviceCredentials` on `createSignature` / `decrypt` is now honored
+  on Android.** The TypeScript `CreateSignatureConfig` and `DecryptConfig`
+  have always declared `allowDeviceCredentials?: boolean`, but the Android
+  native module hardcoded the prompt authenticators to `BIOMETRIC_STRONG`
+  and passed `allowDeviceCredentials = false` into the `BiometricPrompt`
+  builder regardless of the config. As a result, callers who created their
+  key with `useDeviceCredentials: true` and then passed
+  `allowDeviceCredentials: true` to sign/decrypt could not fall back to
+  PIN/pattern/passcode. The flag is now threaded through both code paths
+  (hybrid-EC and RSA decrypt + the signature path).
+- **Release-build biometric type detection on Android.** Added
+  `android/proguard-rules.pro` (wired via `consumerProguardFiles`) keeping
+  `androidx.biometric.BiometricManager#getStrings(int)` and
+  `BiometricManager$Strings#getButtonLabel()` / `getPromptMessage()` /
+  `getSettingButtonLabel()`. These are invoked via reflection by
+  `BiometricSignatureModule#resolveBiometricTypes` to disambiguate
+  face/fingerprint/iris on devices that advertise multiple BIOMETRIC_STRONG
+  modalities. Without these rules, R8 would rename or strip the methods in
+  consumer release builds and the label-matching path would silently fall
+  back to feature-flag-only detection. The rules are now shipped to
+  consumers automatically.
+
 ## 2.0.0
 
 ### BREAKING CHANGES

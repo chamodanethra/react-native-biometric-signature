@@ -297,13 +297,15 @@ class BiometricSignatureModule(reactContext: ReactApplicationContext) :
             initSign(privateKey)
           }
         }
+        val allowDeviceCredentials = config.boolean("allowDeviceCredentials", false)
         val promptInfo = promptInfo(
           promptMessage ?: "Authenticate to create a signature",
           config.string("promptSubtitle", null),
           config.string("promptDescription", null),
           config.string("cancelButtonText", "Cancel"),
-          BiometricManager.Authenticators.BIOMETRIC_STRONG,
-          false
+          BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            if (allowDeviceCredentials) BiometricManager.Authenticators.DEVICE_CREDENTIAL else 0,
+          allowDeviceCredentials
         )
 
         showPrompt(
@@ -360,6 +362,10 @@ class BiometricSignatureModule(reactContext: ReactApplicationContext) :
   ) {
     val baseAlias = normalizeAlias(keyAlias)
 
+    val allowDeviceCredentials = config.boolean("allowDeviceCredentials", false)
+    val decryptAuthenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+      if (allowDeviceCredentials) BiometricManager.Authenticators.DEVICE_CREDENTIAL else 0
+
     moduleScope.launch {
       try {
         if (withContext(Dispatchers.IO) { hasHybridEcMaterial(baseAlias) }) {
@@ -371,8 +377,8 @@ class BiometricSignatureModule(reactContext: ReactApplicationContext) :
             config.string("promptSubtitle", null),
             config.string("promptDescription", null),
             config.string("cancelButtonText", "Cancel"),
-            BiometricManager.Authenticators.BIOMETRIC_STRONG,
-            false
+            decryptAuthenticators,
+            allowDeviceCredentials
           )
 
           showPrompt(
@@ -427,8 +433,8 @@ class BiometricSignatureModule(reactContext: ReactApplicationContext) :
           config.string("promptSubtitle", null),
           config.string("promptDescription", null),
           config.string("cancelButtonText", "Cancel"),
-          BiometricManager.Authenticators.BIOMETRIC_STRONG,
-          false
+          decryptAuthenticators,
+          allowDeviceCredentials
         )
 
         showPrompt(
