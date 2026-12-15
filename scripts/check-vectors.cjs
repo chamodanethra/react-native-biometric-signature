@@ -14,7 +14,7 @@ function checkSignature(spki, hash, message, signature) {
   });
   assert(crypto.verify(hash, bytes(message), key, bytes(signature)));
   const changed = bytes(message);
-  changed[0] ^= 1;
+  changed[0] = (changed[0] + 1) % 256;
   assert(!crypto.verify(hash, changed, key, bytes(signature)));
 }
 
