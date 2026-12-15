@@ -1,0 +1,27 @@
+[
+  {
+    "alias": null,
+    "android": "biometric_key",
+    "ios": "com.visionflutter.eckey"
+  },
+  {
+    "alias": "default",
+    "android": "biometric_key_default",
+    "ios": "com.visionflutter.eckey_default"
+  },
+  {
+    "alias": "login",
+    "android": "biometric_key_login",
+    "ios": "com.visionflutter.eckey_login"
+  },
+  {
+    "alias": "biometric_key_login",
+    "android": "biometric_key_biometric_key_login",
+    "ios": "com.visionflutter.eckey_biometric_key_login"
+  },
+  {
+    "alias": "🔐",
+    "android": "biometric_key_🔐",
+    "ios": "com.visionflutter.eckey_🔐"
+  }
+]
