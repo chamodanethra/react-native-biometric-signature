@@ -32,6 +32,7 @@
     "src",
     "lib",
     "android",
+    "native",
     "ios",
     "plugin",
     "app.plugin.js",
