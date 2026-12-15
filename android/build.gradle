@@ -28,19 +28,41 @@ buildscript {
 
 
 apply plugin: "com.android.library"
-apply plugin: "kotlin-android"
+// AGP 9 provides Kotlin itself unless the app opts out.
+if (project.extensions.findByName("kotlin") == null) {
+  apply plugin: "kotlin-android"
+}
 
 apply plugin: "com.facebook.react"
+
+def xWing = findProperty("biometricSignature.xwing")?.toString()?.trim()?.toLowerCase(Locale.ROOT)
+if (xWing != null && !(xWing in ["true", "false"])) {
+  throw new GradleException("biometricSignature.xwing must be true or false")
+}
 
 android {
   namespace "com.biometricsignature"
 
-  compileSdkVersion getExtOrDefault("compileSdkVersion")
+  compileSdk = Math.max(35, getExtOrDefault("compileSdkVersion") as int)
+
+  if (xWing == "true") {
+    if (rootProject.ext.has("ndkVersion")) ndkVersion = rootProject.ext.ndkVersion
+    externalNativeBuild {
+      cmake { path file("src/main/cpp/CMakeLists.txt") }
+    }
+  }
 
   defaultConfig {
-    minSdkVersion getExtOrDefault("minSdkVersion")
-    targetSdkVersion getExtOrDefault("targetSdkVersion")
+    minSdk = getExtOrDefault("minSdkVersion")
+    targetSdk = getExtOrDefault("targetSdkVersion")
     consumerProguardFiles "proguard-rules.pro"
+    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    testInstrumentationRunnerArguments["xwing"] = (xWing == "true").toString()
+    if (xWing == "true") {
+      externalNativeBuild {
+        cmake { arguments "-DANDROID_STL=none" }
+      }
+    }
   }
 
   buildFeatures {
@@ -58,8 +80,14 @@ android {
   }
 
   compileOptions {
-    sourceCompatibility JavaVersion.VERSION_1_8
-    targetCompatibility JavaVersion.VERSION_1_8
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+}
+
+kotlin {
+  compilerOptions {
+    jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
   }
 }
 
@@ -67,4 +95,12 @@ dependencies {
   implementation "com.facebook.react:react-android"
   implementation "androidx.biometric:biometric:1.4.0-alpha05"
   implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0"
+
+  testImplementation "junit:junit:4.13.2"
+  testImplementation "com.google.code.gson:gson:2.13.2"
+  androidTestImplementation "androidx.test:core:1.7.0"
+  androidTestImplementation "androidx.test:runner:1.7.0"
+  androidTestImplementation "androidx.test.ext:junit:1.3.0"
+  // Independent HPKE sender used only by the on-device tests.
+  androidTestImplementation "org.bouncycastle:bcprov-jdk18on:1.87"
 }

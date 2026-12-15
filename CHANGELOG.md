@@ -1,5 +1,33 @@
 # Changelog
 
+## 3.0.0
+
+This release ports the Android and iOS changes from Flutter `biometric_signature` 12.0.1 through 14.1.0. **Read the [migration guide](./MIGRATION.md) before upgrading**, especially if version 2.0.1 created Android decryption keys.
+
+### Breaking changes
+
+- Replace `signatureType` and `enableDecryption` with ordered `keyTypes` and `decryptionAlgorithms`. Results expose `keyType` and `decryptionAlgorithm` in place of the old algorithm and size fields.
+- Key creation defaults to RSA-2048 and Base64 public keys. Creation replaces an existing key unless `failIfExists` is set. Use a fresh alias when rotating keys.
+- The default alias is `null`. Strings, including names beginning with `biometric_key_`, are literal aliases. New names must be 1–128 UTF-8 bytes and cannot contain NUL.
+- Only Flutter-compatible storage layouts are supported. Recover Android 2.x RSA and EC decryption data with a 2.x build before upgrading. Version 3 leaves those separate records untouched.
+- Metadata lookups and enumeration can reject on temporary storage failures. Rebuild the app to deploy the new JS and native contracts together.
+
+### Added
+
+- RSA-3072, ECDSA P-384 and ML-DSA-65/87 on supporting devices, alongside RSA-2048 and ECDSA P-256. Discover support with `supportedKeyTypes` and `supportedDecryptionAlgorithms`.
+- `createSignatureFromBytes`, `decryptBytes` and `listKeyAliases`. Byte inputs accept `Uint8Array` and numeric arrays. Byte results remain numeric arrays.
+- Preview X-Wing HPKE decryption with optional `info`, CryptoKit and an opt-in portable provider shared by Android and iOS. Expo projects can enable it with `xwing: true`.
+- Authentication policy reporting, optional unattended keys, signing-key security levels and Android attestation modes with leaf-first DER certificate chains. Strict StrongBox opt-in remains available.
+- An Expo API explorer, a Go sender and a Node.js signature verifier. Native tests, cryptographic vectors and package-install checks now run in CI.
+
+### Fixed
+
+- Android reports `biometricHardware` independently of enrollment. `simplePrompt` uses the requested strength for both availability and authentication. The Device tab refreshes when strength changes and displays hardware separately.
+- The Expo example adopts the scene lifecycle required to launch with the iOS 27 SDK.
+- Key lifecycle handling now distinguishes absent, invalidated and temporarily inaccessible records. Android cleanup limits file deletion to managed record names. Apple migration authenticates before retiring legacy material.
+- RSA decryption restricts legacy padding fallback. Incomplete X-Wing records retain their alias and cannot silently fall back to classical decryption.
+- Updated the locked `cross-spawn` and `shell-quote` build dependencies within their existing ranges.
+
 ## 2.0.1
 
 ### Fixed

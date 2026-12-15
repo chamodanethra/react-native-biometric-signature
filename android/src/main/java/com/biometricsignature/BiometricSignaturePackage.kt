@@ -18,12 +18,13 @@ class BiometricSignaturePackage : BaseReactPackage() {
   override fun getReactModuleInfoProvider() = ReactModuleInfoProvider {
     mapOf(
       BiometricSignatureModule.NAME to ReactModuleInfo(
-        name = BiometricSignatureModule.NAME,
-        className = BiometricSignatureModule.NAME,
-        canOverrideExistingModule = false,
-        needsEagerInit = false,
-        isCxxModule = false,
-        isTurboModule = true
+        // React Native renamed these constructor parameters after 0.76.
+        BiometricSignatureModule.NAME,
+        BiometricSignatureModule.NAME,
+        false, // canOverrideExistingModule
+        false, // needsEagerInit
+        false, // isCxxModule
+        true   // isTurboModule
       )
     )
   }

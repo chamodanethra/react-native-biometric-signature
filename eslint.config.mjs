@@ -36,6 +36,10 @@ export default defineConfig([
     },
   },
   {
+    files: ['**/*.cjs'],
+    languageOptions: { ecmaVersion: 2022, sourceType: 'commonjs' },
+  },
+  {
     files: ['**/__tests__/**/*.{ts,tsx}', 'jest/**/*.ts'],
     languageOptions: {
       globals: {
@@ -53,6 +57,10 @@ export default defineConfig([
       'eslint.config.mjs',
       'node_modules/',
       'lib/',
+      'android/build/',
+      'android/generated/',
+      'ios/build/',
+      'ios/generated/',
       'example/ios/',
       'example/android/',
     ],

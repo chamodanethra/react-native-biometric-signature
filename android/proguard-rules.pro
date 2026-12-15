@@ -9,7 +9,7 @@
 
 # Keep reflection targets in androidx.biometric.
 #
-# BiometricSignatureModule#resolveBiometricTypes reflectively calls
+# BiometricPromptHelper#detectBiometricTypes reflectively calls
 #   - BiometricManager#getStrings(int)
 #   - BiometricManager$Strings#getButtonLabel()
 #   - BiometricManager$Strings#getPromptMessage()
@@ -24,4 +24,9 @@
     *** getButtonLabel(...);
     *** getPromptMessage(...);
     *** getSettingButtonLabel(...);
+}
+
+# JNI entry points in the optional portable engine are resolved by name.
+-keep class com.biometricsignature.XWingNative {
+    native <methods>;
 }

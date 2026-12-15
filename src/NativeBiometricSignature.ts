@@ -1,45 +1,11 @@
 import { NativeModules, Platform } from 'react-native';
 
-import NativeBiometricSignatureTurboModule from './specs/NativeBiometricSignature';
+import NativeBiometricSignatureTurboModule, {
+  type Spec,
+} from './specs/NativeBiometricSignature';
 
-type NativeObject = Record<string, unknown>;
-
-export interface NativeBiometricSignatureModule {
-  biometricAuthAvailable(): Promise<NativeObject>;
-  createKeys(
-    keyAlias: string | null,
-    config: NativeObject | null,
-    keyFormat: string,
-    promptMessage: string | null
-  ): Promise<NativeObject>;
-  createSignature(
-    payload: string,
-    keyAlias: string | null,
-    config: NativeObject | null,
-    signatureFormat: string,
-    keyFormat: string,
-    promptMessage: string | null
-  ): Promise<NativeObject>;
-  decrypt(
-    payload: string,
-    keyAlias: string | null,
-    payloadFormat: string,
-    config: NativeObject | null,
-    promptMessage: string | null
-  ): Promise<NativeObject>;
-  deleteKeys(keyAlias: string | null): Promise<boolean>;
-  deleteAllKeys(): Promise<boolean>;
-  getKeyInfo(
-    keyAlias: string | null,
-    checkValidity: boolean,
-    keyFormat: string
-  ): Promise<NativeObject>;
-  simplePrompt(
-    promptMessage: string,
-    config: NativeObject | null
-  ): Promise<NativeObject>;
-  isDeviceLockSet(): Promise<boolean>;
-}
+// Both architectures must implement the same wire contract.
+export type NativeBiometricSignatureModule = Spec;
 
 const LINKING_ERROR =
   `The package 'react-native-biometric-signature' does not seem to be linked. ` +
@@ -59,6 +25,20 @@ function resolveNativeModule(): NativeBiometricSignatureModule {
 
   if (!module) {
     throw new Error(LINKING_ERROR);
+  }
+
+  // An OTA JS update can run against a v2 binary. It would ignore keyTypes,
+  // requireAuthentication and attestation, and could replace the wrong key.
+  if (
+    typeof module.supportedKeyTypes !== 'function' ||
+    typeof module.supportedDecryptionAlgorithms !== 'function' ||
+    typeof module.listKeyAliases !== 'function' ||
+    typeof module.createSignatureFromBytes !== 'function' ||
+    typeof module.decryptBytes !== 'function'
+  ) {
+    throw new Error(
+      'Incompatible react-native-biometric-signature native module. Rebuild the app with version 3 or later.'
+    );
   }
 
   return module as NativeBiometricSignatureModule;

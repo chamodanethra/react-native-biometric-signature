@@ -17,10 +17,12 @@ const BIOMETRIC_ERROR_VALUES: readonly BiometricError[] = [
   'promptError',
   'keyAlreadyExists',
   'passcodeNotSet',
+  'authenticationFailed',
+  'notInteractive',
 ];
 
 const NATIVE_ERROR_ALIASES: Record<string, BiometricError> = {
-  AuthenticationFailed: 'promptError',
+  AuthenticationFailed: 'authenticationFailed',
   AuthenticationLockout: 'lockedOut',
   AuthenticationLockoutPermanent: 'lockedOutPermanent',
   BiometryLockout: 'lockedOut',
@@ -28,7 +30,11 @@ const NATIVE_ERROR_ALIASES: Record<string, BiometricError> = {
   BiometryNotEnrolled: 'notEnrolled',
   InvalidPayload: 'invalidInput',
   KeyPermanentlyInvalidatedException: 'keyInvalidated',
-  LAErrorAuthenticationFailed: 'promptError',
+  LAErrorAppCancel: 'systemCanceled',
+  LAErrorNotInteractive: 'notInteractive',
+  KeyUserNotAuthenticatedException: 'authenticationFailed',
+  UserNotAuthenticatedException: 'authenticationFailed',
+  LAErrorAuthenticationFailed: 'authenticationFailed',
   LAErrorBiometryLockout: 'lockedOut',
   LAErrorBiometryNotAvailable: 'notAvailable',
   LAErrorBiometryNotEnrolled: 'notEnrolled',
@@ -41,7 +47,8 @@ const NATIVE_ERROR_ALIASES: Record<string, BiometricError> = {
   NotAvailable: 'notAvailable',
   NotEnrolled: 'notEnrolled',
   UserCanceled: 'userCanceled',
-  errSecAuthFailed: 'promptError',
+  errSecAuthFailed: 'authenticationFailed',
+  errSecInteractionNotAllowed: 'notAvailable',
   errSecItemNotFound: 'keyNotFound',
 };
 
@@ -59,7 +66,7 @@ export function normalizeBiometricError(value: unknown): BiometricError {
 
   if (typeof value === 'string') {
     const aliasedError = NATIVE_ERROR_ALIASES[value];
-    if (aliasedError) {
+    if (isBiometricError(aliasedError)) {
       return aliasedError;
     }
   }
@@ -97,6 +104,12 @@ export function normalizeBiometricError(value: unknown): BiometricError {
   if (typeof value === 'string') {
     const normalized = value.toLowerCase();
 
+    if (normalized.includes('not interactive')) {
+      return 'notInteractive';
+    }
+    if (normalized.includes('authentication failed')) {
+      return 'authenticationFailed';
+    }
     if (normalized.includes('cancel')) {
       return 'userCanceled';
     }

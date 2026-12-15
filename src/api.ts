@@ -1,182 +1,86 @@
 import getNativeModule from './NativeBiometricSignature';
+import {
+  aliasError,
+  canDeleteLegacyAlias,
+  legacyKeyInfo,
+  readKeyInfo,
+} from './aliases';
 import { getErrorMessage, normalizeBiometricError } from './errors';
+import {
+  assertOneOf,
+  bytes,
+  choices,
+  DECRYPTION_ALGORITHMS,
+  KEY_TYPES,
+  normalizeConfig,
+  normalizeCreateKeysConfig,
+  normalizeDecryptConfig,
+  promptMessage as normalizePrompt,
+} from './validation';
 import type {
   BiometricAvailability,
   BiometricKeyExistsOptions,
   BiometricKeyExistsResult,
+  BiometricStrength,
+  ByteInput,
   CreateKeysConfig,
   CreateSignatureConfig,
   DecryptConfig,
+  DecryptionAlgorithm,
   DecryptResult,
   KeyCreationResult,
   KeyFormat,
   KeyInfo,
+  KeyType,
   PayloadFormat,
   SignatureFormat,
   SignatureResult,
   SimplePromptConfig,
   SimplePromptResult,
-  SignatureType,
 } from './types';
 
-// Matches the Flutter `biometric_signature` plugin's default alias so that
-// two apps under the same applicationID (Android) or Team ID + Bundle ID
-// (iOS) can share key material. See CHANGELOG.md > 2.0.0 for the breaking
-// change note.
-export const DEFAULT_KEY_ALIAS = 'biometric_key';
-export const DEFAULT_KEY_FORMAT: KeyFormat = 'pem';
+export { listKeyAliases } from './aliases';
+
+// Storage prefixes are native implementation details. A literal string,
+// including "biometric_key", always identifies a named key.
+export const DEFAULT_KEY_ALIAS = null;
+export const DEFAULT_KEY_FORMAT: KeyFormat = 'base64';
 export const DEFAULT_SIGNATURE_FORMAT: SignatureFormat = 'base64';
 export const DEFAULT_PAYLOAD_FORMAT: PayloadFormat = 'base64';
-export const DEFAULT_SIGNATURE_TYPE: SignatureType = 'ecdsa';
+export const DEFAULT_KEY_TYPE: KeyType = 'rsa2048';
 
 const KEY_FORMATS = ['base64', 'pem', 'hex', 'raw'] as const;
 const SIGNATURE_FORMATS = ['base64', 'hex', 'raw'] as const;
 const PAYLOAD_FORMATS = ['base64', 'hex', 'raw'] as const;
-const SIGNATURE_TYPES = ['rsa', 'ecdsa'] as const;
 
-type NativeConfig = Record<string, unknown>;
-
-function isRecord(value: unknown): value is NativeConfig {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+function invalidInput(error: string) {
+  return { code: 'invalidInput' as const, error };
 }
 
-function ensureString(value: unknown, name: string): string {
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new TypeError(`${name} must be a non-empty string.`);
-  }
-
-  return value;
-}
-
-function normalizeKeyAlias(keyAlias?: string | null): string {
-  if (keyAlias == null) {
-    return DEFAULT_KEY_ALIAS;
-  }
-
-  return ensureString(keyAlias, 'keyAlias');
-}
-
-function normalizeConfig(config: unknown, name: string): NativeConfig | null {
-  if (config == null) {
-    return null;
-  }
-
-  if (!isRecord(config)) {
-    throw new TypeError(`${name} must be an object or null.`);
-  }
-
-  return { ...config };
-}
-
-function assertOneOf<T extends string>(
-  value: unknown,
-  allowed: readonly T[],
-  name: string
-): T {
-  if (typeof value !== 'string' || !allowed.includes(value as T)) {
-    throw new TypeError(
-      `${name} must be one of: ${allowed.map((item) => `'${item}'`).join(', ')}.`
-    );
-  }
-
-  return value as T;
-}
-
-function normalizeKeyFormat(keyFormat?: KeyFormat): KeyFormat {
-  return assertOneOf(keyFormat ?? DEFAULT_KEY_FORMAT, KEY_FORMATS, 'keyFormat');
-}
-
-function normalizeSignatureFormat(
-  signatureFormat?: SignatureFormat
-): SignatureFormat {
-  return assertOneOf(
-    signatureFormat ?? DEFAULT_SIGNATURE_FORMAT,
-    SIGNATURE_FORMATS,
-    'signatureFormat'
-  );
-}
-
-function normalizePayloadFormat(payloadFormat?: PayloadFormat): PayloadFormat {
-  return assertOneOf(
-    payloadFormat ?? DEFAULT_PAYLOAD_FORMAT,
-    PAYLOAD_FORMATS,
-    'payloadFormat'
-  );
-}
-
-function normalizePromptMessage(
-  promptMessage: string | null | undefined,
-  defaultMessage: string | null
-): string | null {
-  if (promptMessage == null) {
-    return defaultMessage;
-  }
-
-  return ensureString(promptMessage, 'promptMessage');
-}
-
-function normalizeCreateKeysConfig(
-  config: CreateKeysConfig | null | undefined
-): NativeConfig {
-  const normalized = normalizeConfig(config, 'config') ?? {};
-  const signatureType = assertOneOf(
-    normalized.signatureType ?? DEFAULT_SIGNATURE_TYPE,
-    SIGNATURE_TYPES,
-    'config.signatureType'
-  );
-
-  return {
-    ...normalized,
-    signatureType,
-  };
-}
-
-function normalizeSimplePromptConfig(
-  config: SimplePromptConfig | null | undefined
-): NativeConfig | null {
-  const normalized = normalizeConfig(config, 'config');
-
-  if (
-    normalized?.biometricStrength != null &&
-    normalized.biometricStrength !== 'strong' &&
-    normalized.biometricStrength !== 'weak'
-  ) {
-    throw new TypeError("config.biometricStrength must be 'strong' or 'weak'.");
-  }
-
-  return normalized;
-}
-
-function normalizeObjectResult<T extends object>(value: unknown): T {
-  if (!isRecord(value)) {
-    return {} as T;
-  }
-
-  const result = { ...value };
-
-  if (result.code != null) {
-    result.code = normalizeBiometricError(result.code);
-  }
-
-  return result as T;
-}
-
-function expectedErrorResult<T extends { error?: string; code?: unknown }>(
-  error: unknown
-): T {
+function errorResult(error: unknown) {
   return {
     error: getErrorMessage(error),
     code: normalizeBiometricError(error),
-  } as T;
+  };
 }
 
-export async function biometricAuthAvailable(): Promise<BiometricAvailability> {
-  const nativeModule = getNativeModule();
+function normalizeResult<T extends object>(value: Record<string, unknown>): T {
+  const result = { ...value };
+  for (const field of ['code', 'attestationErrorCode']) {
+    if (result[field] != null) {
+      result[field] = normalizeBiometricError(result[field]);
+    }
+  }
+  return result as T;
+}
 
+export async function biometricAuthAvailable(
+  biometricStrength: BiometricStrength = 'strong'
+): Promise<BiometricAvailability> {
+  const nativeModule = getNativeModule();
+  assertOneOf(biometricStrength, ['strong', 'weak'], 'biometricStrength');
   try {
-    return normalizeObjectResult<BiometricAvailability>(
-      await nativeModule.biometricAuthAvailable()
-    );
+    return await nativeModule.biometricAuthAvailable(biometricStrength);
   } catch (error) {
     return {
       canAuthenticate: false,
@@ -187,33 +91,125 @@ export async function biometricAuthAvailable(): Promise<BiometricAvailability> {
   }
 }
 
+export async function supportedKeyTypes(
+  typesToCheck?: readonly KeyType[]
+): Promise<KeyType[]> {
+  const nativeModule = getNativeModule();
+  const filter =
+    typesToCheck == null
+      ? null
+      : choices(typesToCheck, KEY_TYPES, 'typesToCheck');
+  const supported = await nativeModule.supportedKeyTypes(filter);
+  return [...new Set(filter ?? KEY_TYPES)].filter((type) =>
+    supported.includes(type)
+  );
+}
+
+export async function supportedDecryptionAlgorithms(
+  algorithmsToCheck?: readonly DecryptionAlgorithm[]
+): Promise<DecryptionAlgorithm[]> {
+  const nativeModule = getNativeModule();
+  const filter =
+    algorithmsToCheck == null
+      ? null
+      : choices(algorithmsToCheck, DECRYPTION_ALGORITHMS, 'algorithmsToCheck');
+  const supported = await nativeModule.supportedDecryptionAlgorithms(filter);
+  return [...new Set(filter ?? DECRYPTION_ALGORITHMS)].filter((type) =>
+    supported.includes(type)
+  );
+}
+
+/** Replaces an existing key by default. Set failIfExists to protect it. */
 export async function createKeys(
-  keyAlias?: string | null,
+  keyAlias: string | null = DEFAULT_KEY_ALIAS,
   config?: CreateKeysConfig | null,
-  keyFormat?: KeyFormat,
+  keyFormat: KeyFormat = DEFAULT_KEY_FORMAT,
   promptMessage?: string | null
 ): Promise<KeyCreationResult> {
   const nativeModule = getNativeModule();
-  const normalizedAlias = normalizeKeyAlias(keyAlias);
-  const normalizedConfig = normalizeCreateKeysConfig(config);
-  const normalizedKeyFormat = normalizeKeyFormat(keyFormat);
-  const normalizedPromptMessage = normalizePromptMessage(
+  const failure = aliasError(keyAlias);
+  if (failure) {
+    return invalidInput(failure);
+  }
+  const options = normalizeCreateKeysConfig(config, DEFAULT_KEY_TYPE);
+  if (options.keyTypes.length === 0) {
+    return invalidInput('config.keyTypes must not be empty.');
+  }
+  const challenge = options.attestationChallenge;
+  if (challenge && (!challenge.length || challenge.length > 128)) {
+    return invalidInput(
+      'config.attestationChallenge must contain 1 to 128 bytes.'
+    );
+  }
+  assertOneOf(keyFormat, KEY_FORMATS, 'keyFormat');
+  const prompt = normalizePrompt(
     promptMessage,
     'Authenticate to create a biometric key'
   );
-
   try {
-    return normalizeObjectResult<KeyCreationResult>(
-      await nativeModule.createKeys(
-        normalizedAlias,
-        normalizedConfig,
-        normalizedKeyFormat,
-        normalizedPromptMessage
-      )
+    return normalizeResult<KeyCreationResult>(
+      await nativeModule.createKeys(keyAlias, options, keyFormat, prompt)
     );
   } catch (error) {
-    return expectedErrorResult<KeyCreationResult>(error);
+    return errorResult(error);
   }
+}
+
+// Use-time operations report store and alias failures as biometric results.
+// Only legacy names require a metadata lookup before the operation.
+async function runWithKey(
+  alias: string | null,
+  operation: () => Promise<Record<string, unknown>>
+): Promise<SignatureResult | DecryptResult> {
+  const failure = aliasError(alias);
+  try {
+    if (failure && alias !== null && !(await legacyKeyInfo(alias))) {
+      return invalidInput(failure);
+    }
+    return normalizeResult(await operation());
+  } catch (error) {
+    return errorResult(error);
+  }
+}
+
+function sign(
+  payload: string | number[],
+  keyAlias: string | null = DEFAULT_KEY_ALIAS,
+  config?: CreateSignatureConfig | null,
+  signatureFormat: SignatureFormat = DEFAULT_SIGNATURE_FORMAT,
+  keyFormat: KeyFormat = DEFAULT_KEY_FORMAT,
+  promptMessage?: string | null
+): Promise<SignatureResult> {
+  const nativeModule = getNativeModule();
+  if (!payload.length) {
+    return Promise.resolve(invalidInput('Payload is required.'));
+  }
+  assertOneOf(signatureFormat, SIGNATURE_FORMATS, 'signatureFormat');
+  assertOneOf(keyFormat, KEY_FORMATS, 'keyFormat');
+  const options = normalizeConfig(config);
+  const prompt = normalizePrompt(
+    promptMessage,
+    'Authenticate to create a signature'
+  );
+  return runWithKey(keyAlias, () =>
+    typeof payload === 'string'
+      ? nativeModule.createSignature(
+          payload,
+          keyAlias,
+          options,
+          signatureFormat,
+          keyFormat,
+          prompt
+        )
+      : nativeModule.createSignatureFromBytes(
+          payload,
+          keyAlias,
+          options,
+          signatureFormat,
+          keyFormat,
+          prompt
+        )
+  );
 }
 
 export async function createSignature(
@@ -224,71 +220,113 @@ export async function createSignature(
   keyFormat?: KeyFormat,
   promptMessage?: string | null
 ): Promise<SignatureResult> {
-  const nativeModule = getNativeModule();
-  const normalizedPayload = ensureString(payload, 'payload');
-  const normalizedAlias = normalizeKeyAlias(keyAlias);
-  const normalizedConfig = normalizeConfig(config, 'config');
-  const normalizedSignatureFormat = normalizeSignatureFormat(signatureFormat);
-  const normalizedKeyFormat = normalizeKeyFormat(keyFormat);
-  const normalizedPromptMessage = normalizePromptMessage(
-    promptMessage,
-    'Authenticate to create a signature'
-  );
-
-  try {
-    return normalizeObjectResult<SignatureResult>(
-      await nativeModule.createSignature(
-        normalizedPayload,
-        normalizedAlias,
-        normalizedConfig,
-        normalizedSignatureFormat,
-        normalizedKeyFormat,
-        normalizedPromptMessage
-      )
-    );
-  } catch (error) {
-    return expectedErrorResult<SignatureResult>(error);
+  if (typeof payload !== 'string') {
+    throw new TypeError('payload must be a string.');
   }
+  return sign(
+    payload,
+    keyAlias,
+    config,
+    signatureFormat,
+    keyFormat,
+    promptMessage
+  );
 }
 
-export async function decrypt(
-  payload: string,
+export async function createSignatureFromBytes(
+  payload: ByteInput,
   keyAlias?: string | null,
-  payloadFormat?: PayloadFormat,
+  config?: CreateSignatureConfig | null,
+  signatureFormat?: SignatureFormat,
+  keyFormat?: KeyFormat,
+  promptMessage?: string | null
+): Promise<SignatureResult> {
+  return sign(
+    bytes(payload, 'payload'),
+    keyAlias,
+    config,
+    signatureFormat,
+    keyFormat,
+    promptMessage
+  );
+}
+
+async function decryptPayload(
+  payload: string | number[],
+  keyAlias: string | null,
+  payloadFormat: PayloadFormat,
   config?: DecryptConfig | null,
   promptMessage?: string | null
 ): Promise<DecryptResult> {
   const nativeModule = getNativeModule();
-  const normalizedPayload = ensureString(payload, 'payload');
-  const normalizedAlias = normalizeKeyAlias(keyAlias);
-  const normalizedPayloadFormat = normalizePayloadFormat(payloadFormat);
-  const normalizedConfig = normalizeConfig(config, 'config');
-  const normalizedPromptMessage = normalizePromptMessage(
-    promptMessage,
-    'Authenticate to decrypt'
-  );
-
-  try {
-    return normalizeObjectResult<DecryptResult>(
-      await nativeModule.decrypt(
-        normalizedPayload,
-        normalizedAlias,
-        normalizedPayloadFormat,
-        normalizedConfig,
-        normalizedPromptMessage
-      )
-    );
-  } catch (error) {
-    return expectedErrorResult<DecryptResult>(error);
+  if (!payload.length || (typeof payload === 'string' && !payload.trim())) {
+    return invalidInput('Payload is required.');
   }
+  const options = normalizeDecryptConfig(config);
+  if (options?.info && options.info.length > 65535) {
+    return invalidInput('config.info must contain at most 65535 bytes.');
+  }
+  const prompt = normalizePrompt(promptMessage, 'Authenticate to decrypt');
+  return runWithKey(keyAlias, () =>
+    typeof payload === 'string'
+      ? nativeModule.decrypt(payload, keyAlias, payloadFormat, options, prompt)
+      : nativeModule.decryptBytes(payload, keyAlias, options, prompt)
+  );
 }
 
-export async function deleteKeys(keyAlias?: string | null): Promise<boolean> {
-  const nativeModule = getNativeModule();
-  const normalizedAlias = normalizeKeyAlias(keyAlias);
+export async function decrypt(
+  payload: string,
+  keyAlias: string | null = DEFAULT_KEY_ALIAS,
+  payloadFormat: PayloadFormat = DEFAULT_PAYLOAD_FORMAT,
+  config?: DecryptConfig | null,
+  promptMessage?: string | null
+): Promise<DecryptResult> {
+  if (typeof payload !== 'string') {
+    throw new TypeError('payload must be a string.');
+  }
+  assertOneOf(payloadFormat, PAYLOAD_FORMATS, 'payloadFormat');
+  return decryptPayload(
+    payload,
+    keyAlias,
+    payloadFormat,
+    config,
+    promptMessage
+  );
+}
 
+export async function decryptBytes(
+  payload: ByteInput,
+  keyAlias: string | null = DEFAULT_KEY_ALIAS,
+  config?: DecryptConfig | null,
+  promptMessage?: string | null
+): Promise<DecryptResult> {
+  return decryptPayload(
+    bytes(payload, 'payload'),
+    keyAlias,
+    'raw',
+    config,
+    promptMessage
+  );
+}
+
+export async function deleteKeys(
+  keyAlias: string | null = DEFAULT_KEY_ALIAS
+): Promise<boolean> {
+  const nativeModule = getNativeModule();
+  const failure = aliasError(keyAlias);
+  if (failure && keyAlias !== null) {
+    let canDelete;
+    try {
+      canDelete = await canDeleteLegacyAlias(keyAlias);
+    } catch {
+      return false;
+    }
+    if (!canDelete) {
+      throw new TypeError(failure);
+    }
+  }
   try {
-    return Boolean(await nativeModule.deleteKeys(normalizedAlias));
+    return (await nativeModule.deleteKeys(keyAlias)) === true;
   } catch {
     return false;
   }
@@ -296,38 +334,31 @@ export async function deleteKeys(keyAlias?: string | null): Promise<boolean> {
 
 export async function deleteAllKeys(): Promise<boolean> {
   const nativeModule = getNativeModule();
-
   try {
-    return Boolean(await nativeModule.deleteAllKeys());
+    return (await nativeModule.deleteAllKeys()) === true;
   } catch {
     return false;
   }
 }
 
 export async function getKeyInfo(
-  keyAlias?: string | null,
+  keyAlias: string | null = DEFAULT_KEY_ALIAS,
   checkValidity = false,
-  keyFormat?: KeyFormat
+  keyFormat: KeyFormat = DEFAULT_KEY_FORMAT
 ): Promise<KeyInfo> {
-  const nativeModule = getNativeModule();
-  const normalizedAlias = normalizeKeyAlias(keyAlias);
-  const normalizedKeyFormat = normalizeKeyFormat(keyFormat);
-
   if (typeof checkValidity !== 'boolean') {
     throw new TypeError('checkValidity must be a boolean.');
   }
-
-  try {
-    return normalizeObjectResult<KeyInfo>(
-      await nativeModule.getKeyInfo(
-        normalizedAlias,
-        checkValidity,
-        normalizedKeyFormat
-      )
-    );
-  } catch {
-    return { exists: false, isValid: false };
+  assertOneOf(keyFormat, KEY_FORMATS, 'keyFormat');
+  const failure = aliasError(keyAlias);
+  if (failure && keyAlias !== null) {
+    const info = await legacyKeyInfo(keyAlias, checkValidity, keyFormat);
+    if (!info) {
+      throw new TypeError(failure);
+    }
+    return info;
   }
+  return readKeyInfo(keyAlias, checkValidity, keyFormat);
 }
 
 export async function simplePrompt(
@@ -335,33 +366,24 @@ export async function simplePrompt(
   config?: SimplePromptConfig | null
 ): Promise<SimplePromptResult> {
   const nativeModule = getNativeModule();
-  const normalizedPromptMessage = ensureString(promptMessage, 'promptMessage');
-  const normalizedConfig = normalizeSimplePromptConfig(config);
-
+  const prompt = normalizePrompt(promptMessage);
+  const options = normalizeConfig(config);
   try {
-    return normalizeObjectResult<SimplePromptResult>(
-      await nativeModule.simplePrompt(normalizedPromptMessage, normalizedConfig)
+    return normalizeResult<SimplePromptResult>(
+      await nativeModule.simplePrompt(prompt, options)
     );
   } catch (error) {
-    return {
-      success: false,
-      ...expectedErrorResult<SimplePromptResult>(error),
-    };
+    return { success: false, ...errorResult(error) };
   }
 }
 
 export async function isDeviceLockSet(): Promise<boolean> {
   const nativeModule = getNativeModule();
-
   try {
     return Boolean(await nativeModule.isDeviceLockSet());
   } catch {
     return false;
   }
-}
-
-export function isSensorAvailable(): Promise<BiometricAvailability> {
-  return biometricAuthAvailable();
 }
 
 export async function biometricKeyExists(
@@ -372,27 +394,11 @@ export async function biometricKeyExists(
     options.checkValidity ?? false,
     options.keyFormat
   );
-
   return {
     exists: Boolean(info.exists),
     ...(options.checkValidity ? { isValid: Boolean(info.isValid) } : null),
   };
 }
 
-export function createBiometricSignature(
-  payload: string,
-  keyAlias?: string | null,
-  config?: CreateSignatureConfig | null,
-  signatureFormat?: SignatureFormat,
-  keyFormat?: KeyFormat,
-  promptMessage?: string | null
-): Promise<SignatureResult> {
-  return createSignature(
-    payload,
-    keyAlias,
-    config,
-    signatureFormat,
-    keyFormat,
-    promptMessage
-  );
-}
+export const isSensorAvailable = biometricAuthAvailable;
+export const createBiometricSignature = createSignature;
