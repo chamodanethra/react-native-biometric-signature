@@ -4,9 +4,10 @@ const crypto = require('node:crypto');
 const { Buffer } = require('node:buffer');
 const openssl = require('../fixtures/vectors/openssl_vectors.json');
 const secureEnclave = require('../fixtures/ml_dsa/secure_enclave_vectors.json');
+const { verifyProof } = require('../example/server/verify.cjs');
 
 const bytes = (value) => Buffer.from(value, 'base64');
-function checkSignature(spki, hash, message, signature) {
+function checkSignature(spki, hash, message, signature, keyType) {
   const key = crypto.createPublicKey({
     key: spki,
     format: 'der',
@@ -16,6 +17,23 @@ function checkSignature(spki, hash, message, signature) {
   const changed = bytes(message);
   changed[0] = (changed[0] + 1) % 256;
   assert(!crypto.verify(hash, changed, key, bytes(signature)));
+  const registration = { publicKey: spki.toString('base64'), keyType };
+  assert(verifyProof(registration, bytes(message), signature));
+  assert(!verifyProof(registration, changed, signature));
+  assert(!verifyProof(registration, bytes(message), signature + '\n'));
+  assert(
+    !verifyProof({ keyType, publicKey: 'AAAA' }, bytes(message), signature)
+  );
+  assert(
+    !verifyProof(
+      {
+        publicKey: registration.publicKey,
+        keyType: keyType === 'rsa2048' ? 'rsa3072' : 'rsa2048',
+      },
+      bytes(message),
+      signature
+    )
+  );
 }
 
 for (const [key, hash, signature] of [
@@ -28,7 +46,8 @@ for (const [key, hash, signature] of [
     bytes(openssl.keys[key].spki),
     hash,
     openssl.message,
-    openssl.signatures[signature]
+    openssl.signatures[signature],
+    { rsa2048: 'rsa2048', p256: 'ecdsaP256', p384: 'ecdsaP384' }[key]
   );
 }
 for (const [type, prefix] of [
@@ -37,8 +56,25 @@ for (const [type, prefix] of [
 ]) {
   const { publicKey, signature } = secureEnclave.keys[type];
   const spki = Buffer.concat([Buffer.from(prefix, 'hex'), bytes(publicKey)]);
-  checkSignature(spki, null, secureEnclave.message, signature);
+  checkSignature(
+    spki,
+    null,
+    secureEnclave.message,
+    signature,
+    type === 'ML-DSA-65' ? 'mlDsa65' : 'mlDsa87'
+  );
 }
+
+const rsa3072 = crypto.generateKeyPairSync('rsa', { modulusLength: 3072 });
+checkSignature(
+  rsa3072.publicKey.export({ type: 'spki', format: 'der' }),
+  'sha256',
+  openssl.message,
+  crypto
+    .sign('sha256', bytes(openssl.message), rsa3072.privateKey)
+    .toString('base64'),
+  'rsa3072'
+);
 
 const apple = require('../fixtures/vectors/apple_vectors.json');
 const android = require('../fixtures/vectors/android_vectors.json');

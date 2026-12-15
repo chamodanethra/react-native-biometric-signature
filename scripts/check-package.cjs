@@ -48,6 +48,7 @@ try {
     'BiometricSignature.podspec',
     'app.plugin.js',
     'react-native.config.js',
+    'MIGRATION.md',
     'LICENSE',
   ]) {
     assert(names.has(name), 'Missing ' + name);
@@ -91,6 +92,42 @@ try {
   assert.equal(
     require(path.join(installed, 'package.json')).version,
     pkg.version
+  );
+
+  // Each sample is a standalone consumer of the installed public types.
+  // Do not use the repository tsconfig, which redirects imports to src.
+  const samples = [];
+  for (const doc of ['README.md', 'MIGRATION.md']) {
+    const contents = fs.readFileSync(path.join(installed, doc), 'utf8');
+    const blocks = [...contents.matchAll(/^```ts\r?\n([\s\S]*?)^```$/gm)];
+    assert(blocks.length, 'Missing TypeScript examples in ' + doc);
+    for (const [index, block] of blocks.entries()) {
+      const filename = doc + '-' + (index + 1) + '.ts';
+      fs.writeFileSync(path.join(work, filename), block[1]);
+      samples.push(filename);
+    }
+  }
+  execFileSync(
+    process.execPath,
+    [
+      require.resolve('typescript/bin/tsc'),
+      '--strict',
+      '--noEmit',
+      '--skipLibCheck',
+      '--target',
+      'es2022',
+      '--module',
+      'esnext',
+      '--moduleResolution',
+      'bundler',
+      ...samples,
+    ],
+    { cwd: work, stdio: 'inherit' }
+  );
+  console.log(
+    'Type-checked',
+    samples.length,
+    'published documentation examples.'
   );
   console.log(
     'Installed',

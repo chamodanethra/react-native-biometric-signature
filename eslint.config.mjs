@@ -36,6 +36,10 @@ export default defineConfig([
     },
   },
   {
+    files: ['**/*.cjs'],
+    languageOptions: { ecmaVersion: 2022, sourceType: 'commonjs' },
+  },
+  {
     files: ['**/__tests__/**/*.{ts,tsx}', 'jest/**/*.ts'],
     languageOptions: {
       globals: {
