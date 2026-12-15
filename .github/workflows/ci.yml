@@ -3,8 +3,11 @@ name: CI
 on:
   pull_request:
   push:
-    branches:
-      - main
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -15,8 +18,77 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache: false
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test -- --runInBand
       - run: npm run build
+      - run: node scripts/check-expo.cjs
+      - run: node scripts/check-vectors.cjs
+      - run: python3 scripts/check-xwing.py
+      - run: go test main.go main_test.go
+        working-directory: example/sender
+      - run: node scripts/check-package.cjs
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci
+      - run: npx expo prebuild --no-install --platform android
+        working-directory: example
+      - name: Build the Expo app with the portable provider
+        working-directory: example/android
+        run: ./gradlew :app:assembleDebug -PreactNativeArchitectures=x86_64 -PbiometricSignature.xwing=true
+      - name: Enable hardware acceleration
+        run: sudo chown "$(id -u)" /dev/kvm
+      - name: Verify Android release archives, Keystore and bridge with each provider setting
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash scripts/check-android.sh emulator-5554
+      - name: Compile an installed package in a legacy React Native 0.76 app
+        run: bash scripts/check-legacy-android.sh
+
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: bash scripts/apple/check.sh
+      - run: npx expo prebuild --no-install --platform ios
+        working-directory: example
+      - name: Build the Expo simulator host with and without portable X-Wing
+        working-directory: example/ios
+        run: |
+          for enabled in false true; do
+            BIOMETRIC_SIGNATURE_XWING="$enabled" pod install
+            xcodebuild -workspace BiometricSignatureExample.xcworkspace \
+              -scheme BiometricSignatureExample -configuration Debug \
+              -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+              -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO \
+              ARCHS=arm64 ONLY_ACTIVE_ARCH=YES -quiet build
+          done
+      - name: Exercise the Swift bridge and launch the Expo host
+        run: bash scripts/apple/check-simulator.sh "$RUNNER_TEMP/build/Build/Products/Debug-iphonesimulator/BiometricSignatureExample.app"

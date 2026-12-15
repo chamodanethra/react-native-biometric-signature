@@ -31,7 +31,9 @@
   "files": [
     "src",
     "lib",
-    "android",
+    "android/build.gradle",
+    "android/proguard-rules.pro",
+    "android/src/main",
     "native",
     "ios",
     "plugin",

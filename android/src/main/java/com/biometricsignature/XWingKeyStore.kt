@@ -258,7 +258,7 @@ internal class XWingKeyStore(private val fileIO: FileIOHelper) {
                 throw KeyPermanentlyInvalidatedException("The X-Wing key record no longer unseals")
             }
             sharedSecret = XWingNative.decapsulate(
-                seed,
+                requireNotNull(seed),
                 record.rawPublicKey,
                 payload.copyOfRange(0, X_WING_CIPHERTEXT_BYTES)
             )
