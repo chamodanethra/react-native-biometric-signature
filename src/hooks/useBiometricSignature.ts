@@ -1,201 +1,133 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
-import {
-  biometricAuthAvailable as biometricAuthAvailableApi,
-  biometricKeyExists as biometricKeyExistsApi,
-  createKeys as createKeysApi,
-  createSignature as createSignatureApi,
-  decrypt as decryptApi,
-  deleteAllKeys as deleteAllKeysApi,
-  deleteKeys as deleteKeysApi,
-  getKeyInfo as getKeyInfoApi,
-  isDeviceLockSet as isDeviceLockSetApi,
-  simplePrompt as simplePromptApi,
-} from '../api';
+import * as api from '../api';
 import type {
-  BiometricAvailability,
-  BiometricKeyExistsOptions,
-  BiometricKeyExistsResult,
-  CreateKeysConfig,
-  CreateSignatureConfig,
-  DecryptConfig,
   DecryptResult,
-  KeyCreationResult,
-  KeyFormat,
   KeyInfo,
-  PayloadFormat,
-  SignatureFormat,
   SignatureResult,
-  SimplePromptConfig,
   SimplePromptResult,
   UseBiometricSignatureOptions,
   UseBiometricSignatureResult,
 } from '../types';
+import { useBiometricAvailability } from './useBiometricAvailability';
 
 export function useBiometricSignature(
   options: UseBiometricSignatureOptions = {}
 ): UseBiometricSignatureResult {
-  const { keyAlias, refreshAvailabilityOnMount = false } = options;
-  const [availability, setAvailability] = useState<BiometricAvailability>();
-  const [isLoading, setIsLoading] = useState(refreshAvailabilityOnMount);
+  const {
+    keyAlias,
+    refreshAvailabilityOnMount = false,
+    biometricStrength,
+  } = options;
+  const device = useBiometricAvailability({
+    refreshOnMount: refreshAvailabilityOnMount,
+    biometricStrength,
+  });
+  const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<unknown>();
   const [lastKeyInfo, setLastKeyInfo] = useState<KeyInfo>();
   const [lastSignature, setLastSignature] = useState<SignatureResult>();
   const [lastDecryptResult, setLastDecryptResult] = useState<DecryptResult>();
   const [lastPromptResult, setLastPromptResult] =
     useState<SimplePromptResult>();
+  const pending = useRef(0);
 
-  const run = useCallback(async <T>(operation: () => Promise<T>) => {
-    setIsLoading(true);
-    setError(undefined);
-
-    try {
-      return await operation();
-    } catch (operationError) {
-      setError(operationError);
-      throw operationError;
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  const refreshAvailability = useCallback(
-    () =>
-      run(async () => {
-        const nextAvailability = await biometricAuthAvailableApi();
-        setAvailability(nextAvailability);
-        return nextAvailability;
-      }),
-    [run]
+  const run = useCallback(
+    async <T>(operation: () => Promise<T>, onResult?: (value: T) => void) => {
+      pending.current++;
+      setIsLoading(true);
+      setError(undefined);
+      try {
+        const result = await operation();
+        onResult?.(result);
+        return result;
+      } catch (operationError) {
+        setError(operationError);
+        throw operationError;
+      } finally {
+        pending.current--;
+        if (!pending.current) {
+          setIsLoading(false);
+        }
+      }
+    },
+    []
   );
 
-  const createKeys = useCallback(
-    (
-      alias?: string | null,
-      config?: CreateKeysConfig | null,
-      keyFormat?: KeyFormat,
-      promptMessage?: string | null
-    ): Promise<KeyCreationResult> =>
-      run(() =>
-        createKeysApi(alias ?? keyAlias, config, keyFormat, promptMessage)
+  const { refreshAvailability: checkAvailability } = device;
+  const refreshAvailability = useCallback<typeof api.biometricAuthAvailable>(
+    (strength) => run(() => checkAvailability(strength)),
+    [checkAvailability, run]
+  );
+
+  // Omitted aliases inherit the hook alias. Explicit null selects the default.
+  const createKeys = useCallback<typeof api.createKeys>(
+    (alias = keyAlias, ...args) => run(() => api.createKeys(alias, ...args)),
+    [keyAlias, run]
+  );
+  const createSignature = useCallback<typeof api.createSignature>(
+    (payload, alias = keyAlias, ...args) =>
+      run(() => api.createSignature(payload, alias, ...args), setLastSignature),
+    [keyAlias, run]
+  );
+  const createSignatureFromBytes = useCallback<
+    typeof api.createSignatureFromBytes
+  >(
+    (payload, alias = keyAlias, ...args) =>
+      run(
+        () => api.createSignatureFromBytes(payload, alias, ...args),
+        setLastSignature
       ),
     [keyAlias, run]
   );
-
-  const createSignature = useCallback(
-    (
-      payload: string,
-      alias?: string | null,
-      config?: CreateSignatureConfig | null,
-      signatureFormat?: SignatureFormat,
-      keyFormat?: KeyFormat,
-      promptMessage?: string | null
-    ): Promise<SignatureResult> =>
-      run(async () => {
-        const result = await createSignatureApi(
-          payload,
-          alias ?? keyAlias,
-          config,
-          signatureFormat,
-          keyFormat,
-          promptMessage
-        );
-        setLastSignature(result);
-        return result;
-      }),
+  const decrypt = useCallback<typeof api.decrypt>(
+    (payload, alias = keyAlias, ...args) =>
+      run(() => api.decrypt(payload, alias, ...args), setLastDecryptResult),
     [keyAlias, run]
   );
-
-  const decrypt = useCallback(
-    (
-      payload: string,
-      alias?: string | null,
-      payloadFormat?: PayloadFormat,
-      config?: DecryptConfig | null,
-      promptMessage?: string | null
-    ): Promise<DecryptResult> =>
-      run(async () => {
-        const result = await decryptApi(
-          payload,
-          alias ?? keyAlias,
-          payloadFormat,
-          config,
-          promptMessage
-        );
-        setLastDecryptResult(result);
-        return result;
-      }),
-    [keyAlias, run]
-  );
-
-  const deleteKeys = useCallback(
-    (alias?: string | null): Promise<boolean> =>
-      run(() => deleteKeysApi(alias ?? keyAlias)),
-    [keyAlias, run]
-  );
-
-  const deleteAllKeys = useCallback(
-    (): Promise<boolean> => run(deleteAllKeysApi),
-    [run]
-  );
-
-  const getKeyInfo = useCallback(
-    (
-      alias?: string | null,
-      checkValidity?: boolean,
-      keyFormat?: KeyFormat
-    ): Promise<KeyInfo> =>
-      run(async () => {
-        const result = await getKeyInfoApi(
-          alias ?? keyAlias,
-          checkValidity,
-          keyFormat
-        );
-        setLastKeyInfo(result);
-        return result;
-      }),
-    [keyAlias, run]
-  );
-
-  const simplePrompt = useCallback(
-    (
-      promptMessage: string,
-      config?: SimplePromptConfig | null
-    ): Promise<SimplePromptResult> =>
-      run(async () => {
-        const result = await simplePromptApi(promptMessage, config);
-        setLastPromptResult(result);
-        return result;
-      }),
-    [run]
-  );
-
-  const biometricKeyExists = useCallback(
-    (
-      existsOptions: BiometricKeyExistsOptions = {}
-    ): Promise<BiometricKeyExistsResult> =>
-      run(() =>
-        biometricKeyExistsApi({
-          ...existsOptions,
-          keyAlias: existsOptions.keyAlias ?? keyAlias,
-        })
+  const decryptBytes = useCallback<typeof api.decryptBytes>(
+    (payload, alias = keyAlias, ...args) =>
+      run(
+        () => api.decryptBytes(payload, alias, ...args),
+        setLastDecryptResult
       ),
     [keyAlias, run]
   );
-
-  useEffect(() => {
-    if (!refreshAvailabilityOnMount) {
-      setIsLoading(false);
-      return;
-    }
-
-    refreshAvailability().catch(() => undefined);
-  }, [refreshAvailability, refreshAvailabilityOnMount]);
+  const deleteKeys = useCallback<typeof api.deleteKeys>(
+    (alias = keyAlias) => run(() => api.deleteKeys(alias)),
+    [keyAlias, run]
+  );
+  const deleteAllKeys = useCallback(() => run(api.deleteAllKeys), [run]);
+  const listKeyAliases = useCallback(() => run(api.listKeyAliases), [run]);
+  const getKeyInfo = useCallback<typeof api.getKeyInfo>(
+    (alias = keyAlias, ...args) =>
+      run(() => api.getKeyInfo(alias, ...args), setLastKeyInfo),
+    [keyAlias, run]
+  );
+  const simplePrompt = useCallback<typeof api.simplePrompt>(
+    (...args) => run(() => api.simplePrompt(...args), setLastPromptResult),
+    [run]
+  );
+  const biometricKeyExists = useCallback<typeof api.biometricKeyExists>(
+    ({ keyAlias: alias = keyAlias, ...args } = {}) =>
+      run(() => api.biometricKeyExists({ ...args, keyAlias: alias })),
+    [keyAlias, run]
+  );
+  const supportedKeyTypes = useCallback<typeof api.supportedKeyTypes>(
+    (types) => run(() => api.supportedKeyTypes(types)),
+    [run]
+  );
+  const supportedDecryptionAlgorithms = useCallback<
+    typeof api.supportedDecryptionAlgorithms
+  >(
+    (algorithms) => run(() => api.supportedDecryptionAlgorithms(algorithms)),
+    [run]
+  );
 
   return {
-    availability,
-    isLoading,
-    error,
+    availability: device.availability,
+    isLoading: isLoading || device.isLoading,
+    error: error ?? device.error,
     lastKeyInfo,
     lastSignature,
     lastDecryptResult,
@@ -204,12 +136,17 @@ export function useBiometricSignature(
     biometricAuthAvailable: refreshAvailability,
     createKeys,
     createSignature,
+    createSignatureFromBytes,
     decrypt,
+    decryptBytes,
     deleteKeys,
     deleteAllKeys,
+    listKeyAliases,
     getKeyInfo,
     simplePrompt,
-    isDeviceLockSet: isDeviceLockSetApi,
+    isDeviceLockSet: api.isDeviceLockSet,
     biometricKeyExists,
+    supportedKeyTypes,
+    supportedDecryptionAlgorithms,
   };
 }

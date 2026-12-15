@@ -1,3 +1,5 @@
+import type * as api from './api';
+
 export type AuthenticationType = 'credential' | 'biometric' | 'unknown';
 
 export type BiometricType =
@@ -12,19 +14,8 @@ export type BiometricStrength = 'strong' | 'weak';
 /**
  * Normalized biometric error code emitted on both iOS and Android.
  *
- * Most codes are platform-agnostic, but a few are platform-specific:
- * - `lockedOutPermanent`: emitted natively on Android via
- *   `BiometricPrompt.ERROR_LOCKOUT_PERMANENT`. On iOS it is emitted when an
- *   `LAError.biometryLockout` recurs on a follow-up `canEvaluatePolicy` check
- *   (i.e. biometrics remain disabled until the user re-authenticates with the
- *   device passcode). Treat as "biometric flow requires passcode unlock".
- * - `securityUpdateRequired`: Android-only (`BiometricPrompt.ERROR_SECURITY_UPDATE_REQUIRED`).
- *   iOS never emits this code.
- *
- * All other codes (`userCanceled`, `notAvailable`, `notEnrolled`, `lockedOut`,
- * `keyNotFound`, `keyInvalidated`, `invalidInput`, `notSupported`,
- * `systemCanceled`, `promptError`, `keyAlreadyExists`, `passcodeNotSet`,
- * `unknown`, `success`) are emitted on both platforms.
+ * Android distinguishes `lockedOutPermanent` (unlock with device credentials)
+ * and `securityUpdateRequired`. iOS maps LAError.biometryLockout to `lockedOut`.
  */
 export type BiometricError =
   | 'success'
@@ -42,9 +33,34 @@ export type BiometricError =
   | 'systemCanceled'
   | 'promptError'
   | 'keyAlreadyExists'
-  | 'passcodeNotSet';
+  | 'passcodeNotSet'
+  | 'authenticationFailed'
+  | 'notInteractive';
 
-export type SignatureType = 'rsa' | 'ecdsa';
+export type KeyType =
+  | 'rsa2048'
+  | 'ecdsaP256'
+  | 'rsa3072'
+  | 'ecdsaP384'
+  | 'mlDsa65'
+  | 'mlDsa87';
+
+export type DecryptionAlgorithm = 'classical' | 'xWing';
+
+export type AttestationMode =
+  | 'enforceOnChallenge'
+  | 'enforceOnChallengeIfSupported'
+  | 'preferred'
+  | 'disabled';
+
+export type KeySecurityLevel =
+  | 'strongBox'
+  | 'trustedEnvironment'
+  | 'secureEnclave'
+  | 'secureHardware'
+  | 'software';
+
+export type ByteInput = Uint8Array | readonly number[];
 
 export type KeyFormat = 'base64' | 'pem' | 'hex' | 'raw';
 
@@ -57,6 +73,8 @@ export interface BiometricAvailability {
   hasEnrolledBiometrics?: boolean;
   availableBiometrics?: BiometricType[];
   reason?: string;
+  /** Android hardware, independent of enrollment or prompt eligibility. */
+  biometricHardware?: BiometricType[] | null;
 }
 
 export interface KeyCreationResult {
@@ -64,11 +82,15 @@ export interface KeyCreationResult {
   publicKeyBytes?: number[];
   error?: string;
   code?: BiometricError;
-  algorithm?: string;
-  keySize?: number;
+  keyType?: KeyType;
   decryptingPublicKey?: string;
-  decryptingAlgorithm?: string;
-  decryptingKeySize?: number;
+  decryptionAlgorithm?: DecryptionAlgorithm;
+  /** DER certificates for the signing key, leaf first. Verify on the server. */
+  attestationCertificateChain?: number[][];
+  /** Applies only to the signing key. */
+  securityLevel?: KeySecurityLevel;
+  attestationErrorCode?: BiometricError;
+  attestationError?: string;
   isHybridMode?: boolean;
   authenticationType?: AuthenticationType;
 }
@@ -79,13 +101,14 @@ export interface SignatureResult {
   publicKey?: string;
   error?: string;
   code?: BiometricError;
-  algorithm?: string;
-  keySize?: number;
+  keyType?: KeyType;
   authenticationType?: AuthenticationType;
 }
 
 export interface DecryptResult {
   decryptedData?: string;
+  /** Binary plaintext returned only by decryptBytes. */
+  decryptedBytes?: number[];
   error?: string;
   code?: BiometricError;
   authenticationType?: AuthenticationType;
@@ -94,26 +117,41 @@ export interface DecryptResult {
 export interface KeyInfo {
   exists?: boolean;
   isValid?: boolean;
-  algorithm?: string;
-  keySize?: number;
+  keyType?: KeyType;
   isHybridMode?: boolean;
   publicKey?: string;
   decryptingPublicKey?: string;
-  decryptingAlgorithm?: string;
-  decryptingKeySize?: number;
+  decryptionAlgorithm?: DecryptionAlgorithm;
+  /** DER certificates for the signing key, leaf first. Verify on the server. */
+  attestationCertificateChain?: number[][];
+  /** Applies only to the signing key. */
+  securityLevel?: KeySecurityLevel;
+  /** Unknown for older keys whose policy cannot be recovered. */
+  requiresAuthentication?: boolean | null;
+  invalidatedByBiometricEnrollment?: boolean | null;
+  allowsDeviceCredentials?: boolean | null;
 }
 
 export interface CreateKeysConfig {
-  signatureType?: SignatureType;
+  /** Signing preferences in order. Defaults to ['rsa2048']. */
+  keyTypes?: readonly KeyType[];
   enforceBiometric?: boolean;
   setInvalidatedByBiometricEnrollment?: boolean;
   useDeviceCredentials?: boolean;
+  /** Android only. Require StrongBox without falling back to the TEE. */
   useStrongBox?: boolean;
-  enableDecryption?: boolean;
+  /** Ordered preferences for each candidate signing type. Empty requests signing only. */
+  decryptionAlgorithms?: readonly DecryptionAlgorithm[];
   promptSubtitle?: string;
   promptDescription?: string;
   cancelButtonText?: string;
+  /** Set true to prevent replacement of an existing key. Defaults to false. */
   failIfExists?: boolean;
+  /** Defaults to true. False permits use without verifying user presence. */
+  requireAuthentication?: boolean;
+  /** A single-use server challenge of 1–128 bytes for Android key attestation. */
+  attestationChallenge?: ByteInput;
+  attestationMode?: AttestationMode;
 }
 
 export interface CreateSignatureConfig {
@@ -123,11 +161,9 @@ export interface CreateSignatureConfig {
   allowDeviceCredentials?: boolean;
 }
 
-export interface DecryptConfig {
-  promptSubtitle?: string;
-  promptDescription?: string;
-  cancelButtonText?: string;
-  allowDeviceCredentials?: boolean;
+export interface DecryptConfig extends CreateSignatureConfig {
+  /** X-Wing HPKE info must match the sender. Maximum 65535 bytes. */
+  info?: ByteInput;
 }
 
 export interface SimplePromptConfig {
@@ -158,18 +194,20 @@ export interface BiometricKeyExistsResult {
 
 export interface UseBiometricAvailabilityOptions {
   refreshOnMount?: boolean;
+  biometricStrength?: BiometricStrength;
 }
 
 export interface UseBiometricAvailabilityResult {
   availability?: BiometricAvailability;
   isLoading: boolean;
   error?: unknown;
-  refreshAvailability: () => Promise<BiometricAvailability>;
+  refreshAvailability: typeof api.biometricAuthAvailable;
 }
 
 export interface UseBiometricSignatureOptions {
   keyAlias?: string | null;
   refreshAvailabilityOnMount?: boolean;
+  biometricStrength?: BiometricStrength;
 }
 
 export interface UseBiometricSignatureResult {
@@ -180,42 +218,20 @@ export interface UseBiometricSignatureResult {
   lastSignature?: SignatureResult;
   lastDecryptResult?: DecryptResult;
   lastPromptResult?: SimplePromptResult;
-  refreshAvailability: () => Promise<BiometricAvailability>;
-  biometricAuthAvailable: () => Promise<BiometricAvailability>;
-  createKeys: (
-    keyAlias?: string | null,
-    config?: CreateKeysConfig | null,
-    keyFormat?: KeyFormat,
-    promptMessage?: string | null
-  ) => Promise<KeyCreationResult>;
-  createSignature: (
-    payload: string,
-    keyAlias?: string | null,
-    config?: CreateSignatureConfig | null,
-    signatureFormat?: SignatureFormat,
-    keyFormat?: KeyFormat,
-    promptMessage?: string | null
-  ) => Promise<SignatureResult>;
-  decrypt: (
-    payload: string,
-    keyAlias?: string | null,
-    payloadFormat?: PayloadFormat,
-    config?: DecryptConfig | null,
-    promptMessage?: string | null
-  ) => Promise<DecryptResult>;
-  deleteKeys: (keyAlias?: string | null) => Promise<boolean>;
-  deleteAllKeys: () => Promise<boolean>;
-  getKeyInfo: (
-    keyAlias?: string | null,
-    checkValidity?: boolean,
-    keyFormat?: KeyFormat
-  ) => Promise<KeyInfo>;
-  simplePrompt: (
-    promptMessage: string,
-    config?: SimplePromptConfig | null
-  ) => Promise<SimplePromptResult>;
-  isDeviceLockSet: () => Promise<boolean>;
-  biometricKeyExists: (
-    options?: BiometricKeyExistsOptions
-  ) => Promise<BiometricKeyExistsResult>;
+  refreshAvailability: typeof api.biometricAuthAvailable;
+  biometricAuthAvailable: typeof api.biometricAuthAvailable;
+  createKeys: typeof api.createKeys;
+  createSignature: typeof api.createSignature;
+  createSignatureFromBytes: typeof api.createSignatureFromBytes;
+  decrypt: typeof api.decrypt;
+  decryptBytes: typeof api.decryptBytes;
+  deleteKeys: typeof api.deleteKeys;
+  deleteAllKeys: typeof api.deleteAllKeys;
+  listKeyAliases: typeof api.listKeyAliases;
+  getKeyInfo: typeof api.getKeyInfo;
+  simplePrompt: typeof api.simplePrompt;
+  isDeviceLockSet: typeof api.isDeviceLockSet;
+  biometricKeyExists: typeof api.biometricKeyExists;
+  supportedKeyTypes: typeof api.supportedKeyTypes;
+  supportedDecryptionAlgorithms: typeof api.supportedDecryptionAlgorithms;
 }

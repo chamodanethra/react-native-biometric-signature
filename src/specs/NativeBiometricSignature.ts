@@ -4,7 +4,7 @@ import { TurboModuleRegistry } from 'react-native';
 type UnsafeObject = { [key: string]: unknown };
 
 export interface Spec extends TurboModule {
-  biometricAuthAvailable(): Promise<UnsafeObject>;
+  biometricAuthAvailable(biometricStrength: string): Promise<UnsafeObject>;
   createKeys(
     keyAlias: string | null,
     config: UnsafeObject | null,
@@ -19,6 +19,14 @@ export interface Spec extends TurboModule {
     keyFormat: string,
     promptMessage: string | null
   ): Promise<UnsafeObject>;
+  createSignatureFromBytes(
+    payload: number[],
+    keyAlias: string | null,
+    config: UnsafeObject | null,
+    signatureFormat: string,
+    keyFormat: string,
+    promptMessage: string | null
+  ): Promise<UnsafeObject>;
   decrypt(
     payload: string,
     keyAlias: string | null,
@@ -26,8 +34,18 @@ export interface Spec extends TurboModule {
     config: UnsafeObject | null,
     promptMessage: string | null
   ): Promise<UnsafeObject>;
+  decryptBytes(
+    payload: number[],
+    keyAlias: string | null,
+    config: UnsafeObject | null,
+    promptMessage: string | null
+  ): Promise<UnsafeObject>;
+  supportedDecryptionAlgorithms(
+    algorithmsToCheck: string[] | null
+  ): Promise<string[]>;
   deleteKeys(keyAlias: string | null): Promise<boolean>;
   deleteAllKeys(): Promise<boolean>;
+  listKeyAliases(): Promise<(string | null)[]>;
   getKeyInfo(
     keyAlias: string | null,
     checkValidity: boolean,
@@ -38,6 +56,7 @@ export interface Spec extends TurboModule {
     config: UnsafeObject | null
   ): Promise<UnsafeObject>;
   isDeviceLockSet(): Promise<boolean>;
+  supportedKeyTypes(typesToCheck: string[] | null): Promise<string[]>;
 }
 
 export default TurboModuleRegistry.get<Spec>('BiometricSignature');

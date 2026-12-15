@@ -94,10 +94,10 @@ export default function App() {
       const result = await createKeys(
         DEMO_ALIAS,
         {
-          enableDecryption: true,
-          failIfExists: false,
+          decryptionAlgorithms: ['classical'],
+          failIfExists: true,
           setInvalidatedByBiometricEnrollment: true,
-          signatureType: 'ecdsa',
+          keyTypes: ['ecdsaP256'],
         },
         'pem'
       );
@@ -193,7 +193,7 @@ export default function App() {
       <Section title="Keys">
         <Row label="Key exists" value={keyExists} />
         <Row label="Key valid" value={keyInfo?.isValid} />
-        <Row label="Algorithm" value={keyInfo?.algorithm ?? 'None'} />
+        <Row label="Algorithm" value={keyInfo?.keyType ?? 'None'} />
         <Row label="Hybrid mode" value={keyInfo?.isHybridMode} />
         <Button title="Create keys" onPress={handleCreateKeys} />
         <View style={styles.gap} />

@@ -22,6 +22,9 @@ xcrun --sdk macosx swiftc "$swift/AppleKeyLifecycle.swift" "$swift/XWingEngine.s
 xcrun --sdk macosx swiftc "$swift"/*.swift scripts/apple/apple_engine_tests.swift -o "$build/engine"
 "$build/engine"
 
+xcrun --sdk macosx swiftc "$swift"/*.swift ios/*.swift scripts/apple/apple_bridge_tests.swift -o "$build/bridge"
+"$build/bridge"
+
 engine=(-DDEBUG "$swift/XWingEngine.swift" scripts/apple/check_xwing_apple.swift)
 echo 'Checking the CryptoKit-only build'
 xcrun --sdk macosx swiftc "${engine[@]}" -o "$build/platform"
