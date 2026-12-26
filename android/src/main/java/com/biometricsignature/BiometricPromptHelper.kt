@@ -27,6 +27,28 @@ internal sealed interface AuthenticationOutcome {
     ) : AuthenticationOutcome
 }
 
+/**
+ * The title a prompt shows. A blank [message] counts as missing: `PromptInfo`
+ * refuses to build with an empty title.
+ */
+internal fun promptTitle(message: String?, default: String = "Authenticate"): String =
+    message?.takeIf { it.isNotBlank() } ?: default
+
+/**
+ * The one button Android shows on a biometric-only prompt: Cancel, or in its
+ * place the app's own way to continue. The app's label is ignored when it is
+ * blank or when the prompt accepts the device credential.
+ */
+internal class NegativeButton(cancel: String?, fallback: String?, allowDeviceCredentials: Boolean) {
+    private val fallbackLabel = fallback?.takeIf { !allowDeviceCredentials && it.isNotBlank() }
+    val text = fallbackLabel ?: cancel?.takeIf { it.isNotBlank() } ?: "Cancel"
+    val isFallback = fallbackLabel != null
+}
+
+/** A prompt that ended with BiometricPrompt error [code] while showing [button]. */
+internal class PromptException(message: String, code: Int, val button: NegativeButton) :
+    SecurityException(message, Throwable(code.toString()))
+
 internal class BiometricPromptHelper(private val appContext: Context) {
 
     /** Android advertises hardware even when it cannot be used by an app. */
@@ -130,7 +152,7 @@ internal class BiometricPromptHelper(private val appContext: Context) {
         title: String,
         subtitle: String?,
         description: String?,
-        cancelText: String,
+        button: NegativeButton,
         allowDeviceCredentials: Boolean,
         cryptoObject: BiometricPrompt.CryptoObject?,
         // Key operations always use STRONG, even when enforcing a prompt
@@ -175,9 +197,9 @@ internal class BiometricPromptHelper(private val appContext: Context) {
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = settle {
                 cont.resumeWithException(
-                    SecurityException(
+                    PromptException(
                         "$errString [src=prompt cred=$allowDeviceCredentials]",
-                        Throwable(errorCode.toString())
+                        errorCode, button
                     )
                 )
             }
@@ -192,7 +214,7 @@ internal class BiometricPromptHelper(private val appContext: Context) {
                 if (!subtitle.isNullOrBlank()) setSubtitle(subtitle)
                 if (!description.isNullOrBlank()) setDescription(description)
                 if (!(allowDeviceCredentials && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)) {
-                    setNegativeButtonText(cancelText)
+                    setNegativeButtonText(button.text)
                 }
             }
             .build()

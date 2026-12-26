@@ -53,7 +53,7 @@ public final class BiometricSignatureImpl: NSObject {
     ) {
         do {
             try engine.createSignature(payload: payload, keyAlias: keyAlias,
-                config: CreateSignatureConfig(cancelButtonText: config?["cancelButtonText"] as? String),
+                config: BiometricBridge.signing(config),
                 signatureFormat: BiometricBridge.choice(signatureFormat, "signatureFormat"),
                 keyFormat: BiometricBridge.choice(keyFormat, "keyFormat"), promptMessage: promptMessage,
                 completion: promise(resolve, reject, BiometricBridge.result))
@@ -67,7 +67,7 @@ public final class BiometricSignatureImpl: NSObject {
     ) {
         do {
             try engine.createSignatureFromBytes(payload: BiometricBridge.bytes(payload), keyAlias: keyAlias,
-                config: CreateSignatureConfig(cancelButtonText: config?["cancelButtonText"] as? String),
+                config: BiometricBridge.signing(config),
                 signatureFormat: BiometricBridge.choice(signatureFormat, "signatureFormat"),
                 keyFormat: BiometricBridge.choice(keyFormat, "keyFormat"), promptMessage: promptMessage,
                 completion: promise(resolve, reject, BiometricBridge.result))
@@ -154,10 +154,7 @@ public final class BiometricSignatureImpl: NSObject {
         _ prompt: String, config: NSDictionary?, resolve: @escaping Resolve, reject: @escaping Reject
     ) {
         do {
-            let options = try SimplePromptConfig(
-                cancelButtonText: config?["cancelButtonText"] as? String,
-                allowDeviceCredentials: BiometricBridge.flag(config, "allowDeviceCredentials"))
-            engine.simplePrompt(promptMessage: prompt, config: options,
+            try engine.simplePrompt(promptMessage: prompt, config: BiometricBridge.simplePrompt(config),
                 completion: promise(resolve, reject, BiometricBridge.result))
         } catch { invalid(error, resolve) }
     }

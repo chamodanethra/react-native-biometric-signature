@@ -1,4 +1,4 @@
-// Adapted from biometric_signature 14.1.0 (565a834). Keep the Keychain tags,
+// Adapted from biometric_signature 14.2.0 (e4dae2f). Keep the Keychain tags,
 // metadata and X-Wing bindings compatible with the Flutter implementation.
 import Foundation
 import CryptoKit
@@ -470,11 +470,69 @@ final class BiometricSignatureEngine {
     private static let keyInvalidatedMessage =
         "The key was permanently invalidated by a biometric enrollment change. Delete it and create a new one."
 
+    private static func nonBlank(_ text: String?) -> String? {
+        guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return text
+    }
+
     /// Shows `cancelButtonText` on the prompt `context` evaluates. A missing or
-    /// empty text keeps the system's default.
+    /// blank text keeps the system's default.
     private static func applyCancelTitle(_ cancelTitle: String?, to context: LAContext) {
-        if let cancelTitle, !cancelTitle.isEmpty {
+        if let cancelTitle = nonBlank(cancelTitle) {
             context.localizedCancelTitle = cancelTitle
+        }
+    }
+
+    /// The text a prompt shows. A blank `message` counts as missing:
+    /// `evaluatePolicy` raises an exception for an empty reason.
+    static func promptReason(_ message: String?, default defaultReason: String = "Authenticate") -> String {
+        nonBlank(message) ?? defaultReason
+    }
+
+    /// The context for a prompt the engine evaluates itself. An empty fallback
+    /// title hides the system's button for entering the passcode, so it is
+    /// only set where the passcode isn't allowed.
+    static func promptContext(buttons: PromptButtons, allowDeviceCredentials: Bool) -> LAContext {
+        let context = LAContext()
+        if !allowDeviceCredentials {
+            context.localizedFallbackTitle = ""
+        }
+        buttons.apply(to: context)
+        return context
+    }
+
+    /// The labels an app chose for a prompt. The fallback label only applies
+    /// where the passcode isn't allowed: the system needs that button otherwise.
+    struct PromptButtons {
+        let cancel: String?
+        let fallback: String?
+
+        init(cancel: String?, fallback: String?, allowDeviceCredentials: Bool) {
+            self.cancel = cancel
+            self.fallback = allowDeviceCredentials ? nil : nonBlank(fallback)
+        }
+
+        var offersFallback: Bool { fallback != nil }
+
+        /// Drops the fallback label unless the key is known to forbid the passcode.
+        func forKey(usesDeviceCredentials: Bool?) -> PromptButtons {
+            guard usesDeviceCredentials == false else {
+                return PromptButtons(cancel: cancel, fallback: nil, allowDeviceCredentials: true)
+            }
+            return self
+        }
+
+        func apply(to context: LAContext) {
+            applyCancelTitle(cancel, to: context)
+            if let fallback {
+                context.localizedFallbackTitle = fallback
+            }
+        }
+
+        /// The system can show a fallback button of its own. Tapping that one
+        /// stays a cancellation unless the app asked for a fallback.
+        func outcome(_ code: BiometricError) -> BiometricError {
+            code == .userFallback && !offersFallback ? .userCanceled : code
         }
     }
 
@@ -586,7 +644,12 @@ final class BiometricSignatureEngine {
             }
             let unsupported = "Key attestation (attestationChallenge) is only supported on Android"
             if attestationMode == .enforceOnChallenge {
-                completion(.success(KeyCreationResult(error: unsupported, code: .notSupported)))
+                completion(.success(KeyCreationResult(
+                    error: unsupported,
+                    code: .notSupported,
+                    attestationErrorCode: .notSupported,
+                    attestationError: unsupported
+                )))
                 return
             }
             attestationFallbackReason = unsupported
@@ -637,7 +700,7 @@ final class BiometricSignatureEngine {
         // A non-interactive key (requireAuthentication == false) must never prompt,
         // not even at creation time, regardless of enforceBiometric.
         let enforceBiometric = (config?.enforceBiometric ?? false) && requireAuthentication
-        let prompt = promptMessage ?? "Authenticate to create keys"
+        let prompt = Self.promptReason(promptMessage, default: "Authenticate to create keys")
 
         let authType: AuthenticationType? = enforceBiometric ? inferAuthenticationType(allowDeviceCredentials: useDeviceCredentials) : nil
 
@@ -711,19 +774,23 @@ final class BiometricSignatureEngine {
         }
 
         if enforceBiometric {
-            let context = LAContext()
-            context.localizedFallbackTitle = ""
+            let buttons = PromptButtons(
+                cancel: config?.cancelButtonText,
+                fallback: config?.fallbackButtonText,
+                allowDeviceCredentials: useDeviceCredentials
+            )
+            let context = Self.promptContext(buttons: buttons, allowDeviceCredentials: useDeviceCredentials)
             context.localizedReason = prompt
-            Self.applyCancelTitle(config?.cancelButtonText, to: context)
 
             let policy: LAPolicy = useDeviceCredentials ? .deviceOwnerAuthentication : .deviceOwnerAuthenticationWithBiometrics
-            context.evaluatePolicy(policy, localizedReason: prompt) { success, _ in
+            context.evaluatePolicy(policy, localizedReason: prompt) { success, error in
                 if success {
                     // Registration snapshots the biometric state. Leave
                     // LocalAuthentication's callback queue before that query.
                     DispatchQueue.global(qos: .userInitiated).async { generateBlock() }
                 } else {
-                    completion(.success(KeyCreationResult(publicKey: nil, error: "Authentication failed", code: .userCanceled)))
+                    let code = buttons.outcome(self.mapLAError(error as NSError?))
+                    completion(.success(KeyCreationResult(publicKey: nil, error: "Authentication failed", code: code)))
                 }
             }
         } else {
@@ -820,21 +887,26 @@ final class BiometricSignatureEngine {
             return
         }
 
-        let prompt = promptMessage ?? "Authenticate"
-        let cancelTitle = config?.cancelButtonText
+        let prompt = Self.promptReason(promptMessage)
+        let buttons = keyPromptButtons(
+            keyAlias: keyAlias,
+            cancel: config?.cancelButtonText,
+            fallback: config?.fallbackButtonText,
+            allowDeviceCredentials: config?.allowDeviceCredentials == true
+        )
         let authType = resolveAuthenticationType(keyAlias: keyAlias)
         if let record {
-            performMlDsaSigning(record: record, keyAlias: keyAlias, dataToSign: dataToSign, prompt: prompt, cancelTitle: cancelTitle, signatureFormat: signatureFormat, keyFormat: keyFormat, authenticationType: authType, completion: completion)
+            performMlDsaSigning(record: record, keyAlias: keyAlias, dataToSign: dataToSign, prompt: prompt, buttons: buttons, signatureFormat: signatureFormat, keyFormat: keyFormat, authenticationType: authType, completion: completion)
             return
         }
 
 #if os(iOS)
         if classical == .legacyRSA {
-            migrateToSecureEnclave(prompt: prompt, cancelTitle: cancelTitle) { result in
+            migrateToSecureEnclave(prompt: prompt, cancelTitle: config?.cancelButtonText) { result in
                 switch result {
                 case .success:
                     let migratedAuthType = self.resolveAuthenticationType(keyAlias: keyAlias)
-                    self.performRsaSigning(keyAlias: keyAlias, dataToSign: dataToSign, prompt: prompt, cancelTitle: cancelTitle, signatureFormat: signatureFormat, keyFormat: keyFormat, authenticationType: migratedAuthType, completion: completion)
+                    self.performRsaSigning(keyAlias: keyAlias, dataToSign: dataToSign, prompt: prompt, buttons: buttons, signatureFormat: signatureFormat, keyFormat: keyFormat, authenticationType: migratedAuthType, completion: completion)
                 case .failure(let failure):
                     completion(.success(SignatureResult(signature: nil, signatureBytes: nil, publicKey: nil, error: "Migration Error: \(failure.message)", code: failure.code)))
                 }
@@ -843,9 +915,9 @@ final class BiometricSignatureEngine {
         }
 #endif
         if classical == .rsa {
-            performRsaSigning(keyAlias: keyAlias, dataToSign: dataToSign, prompt: prompt, cancelTitle: cancelTitle, signatureFormat: signatureFormat, keyFormat: keyFormat, authenticationType: authType, completion: completion)
+            performRsaSigning(keyAlias: keyAlias, dataToSign: dataToSign, prompt: prompt, buttons: buttons, signatureFormat: signatureFormat, keyFormat: keyFormat, authenticationType: authType, completion: completion)
         } else {
-            performEcSigning(keyAlias: keyAlias, dataToSign: dataToSign, prompt: prompt, cancelTitle: cancelTitle, signatureFormat: signatureFormat, keyFormat: keyFormat, authenticationType: authType, completion: completion)
+            performEcSigning(keyAlias: keyAlias, dataToSign: dataToSign, prompt: prompt, buttons: buttons, signatureFormat: signatureFormat, keyFormat: keyFormat, authenticationType: authType, completion: completion)
         }
     }
 
@@ -861,6 +933,8 @@ final class BiometricSignatureEngine {
         // or failing the prompt leaves Keychain state completely untouched.
         let context = LAContext()
         context.localizedReason = prompt
+        // The Keychain read below only returns an OSStatus, which can't report a
+        // fallback tap, so this prompt never shows the custom fallback label.
         Self.applyCancelTitle(cancelTitle, to: context)
 
         var readQuery = legacyUnwrappedRsaKeyQuery()
@@ -1078,7 +1152,7 @@ final class BiometricSignatureEngine {
                 upgrade: upgrade,
                 payload: ciphertext,
                 info: info,
-                prompt: promptMessage ?? "Authenticate",
+                prompt: Self.promptReason(promptMessage),
                 cancelTitle: config?.cancelButtonText,
                 asText: asText,
                 completion: completion
@@ -1107,8 +1181,13 @@ final class BiometricSignatureEngine {
             return
         }
 
-        let prompt = promptMessage ?? "Authenticate"
-        let cancelTitle = config?.cancelButtonText
+        let prompt = Self.promptReason(promptMessage)
+        let buttons = keyPromptButtons(
+            keyAlias: keyAlias,
+            cancel: config?.cancelButtonText,
+            fallback: config?.fallbackButtonText,
+            allowDeviceCredentials: config?.allowDeviceCredentials == true
+        )
         let authType = resolveAuthenticationType(keyAlias: keyAlias)
 
         if (classical == .ec || classical == .rsa) && isInvalidatedByEnrollmentChange(keyAlias) {
@@ -1118,11 +1197,11 @@ final class BiometricSignatureEngine {
 
 #if os(iOS)
         if classical == .legacyRSA {
-            migrateToSecureEnclave(prompt: prompt, cancelTitle: cancelTitle) { result in
+            migrateToSecureEnclave(prompt: prompt, cancelTitle: config?.cancelButtonText) { result in
                 switch result {
                 case .success:
                     let migratedAuthType = self.resolveAuthenticationType(keyAlias: keyAlias)
-                    self.performRsaDecryption(keyAlias: keyAlias, ciphertext: ciphertext, prompt: prompt, cancelTitle: cancelTitle, authenticationType: migratedAuthType, asText: asText, completion: completion)
+                    self.performRsaDecryption(keyAlias: keyAlias, ciphertext: ciphertext, prompt: prompt, buttons: buttons, authenticationType: migratedAuthType, asText: asText, completion: completion)
                 case .failure(let failure):
                     completion(.success(DecryptResult(decryptedData: nil, error: "Migration Error: \(failure.message)", code: failure.code)))
                 }
@@ -1131,9 +1210,9 @@ final class BiometricSignatureEngine {
         }
 #endif
         if classical == .rsa {
-            performRsaDecryption(keyAlias: keyAlias, ciphertext: ciphertext, prompt: prompt, cancelTitle: cancelTitle, authenticationType: authType, asText: asText, completion: completion)
+            performRsaDecryption(keyAlias: keyAlias, ciphertext: ciphertext, prompt: prompt, buttons: buttons, authenticationType: authType, asText: asText, completion: completion)
         } else {
-            performEcDecryption(keyAlias: keyAlias, ciphertext: ciphertext, prompt: prompt, cancelTitle: cancelTitle, authenticationType: authType, asText: asText, completion: completion)
+            performEcDecryption(keyAlias: keyAlias, ciphertext: ciphertext, prompt: prompt, buttons: buttons, authenticationType: authType, asText: asText, completion: completion)
         }
     }
 
@@ -1158,6 +1237,7 @@ final class BiometricSignatureEngine {
                 for alias in aliases {
                     if !self.deleteExistingKeys(alias) { success = false }
                 }
+                if success, XWingSeedStore.hasEntitlement { success = XWingSeedStore.deleteAll() }
                 // Retain policy metadata if any signer survived the sweep.
                 guard success, try self.keyAliases().isEmpty else {
                     done(.success(false))
@@ -1348,17 +1428,17 @@ final class BiometricSignatureEngine {
         config: SimplePromptConfig?,
         completion: @escaping (Result<SimplePromptResult, Error>) -> Void
     ) {
-        let context = LAContext()
-
         let allowDeviceCredentials = config?.allowDeviceCredentials ?? false
         let policy: LAPolicy = allowDeviceCredentials
             ? .deviceOwnerAuthentication
             : .deviceOwnerAuthenticationWithBiometrics
 
-        if !allowDeviceCredentials {
-            context.localizedFallbackTitle = ""
-        }
-        Self.applyCancelTitle(config?.cancelButtonText, to: context)
+        let buttons = PromptButtons(
+            cancel: config?.cancelButtonText,
+            fallback: config?.fallbackButtonText,
+            allowDeviceCredentials: allowDeviceCredentials
+        )
+        let context = Self.promptContext(buttons: buttons, allowDeviceCredentials: allowDeviceCredentials)
 
         var laError: NSError?
         guard context.canEvaluatePolicy(policy, error: &laError) else {
@@ -1374,7 +1454,7 @@ final class BiometricSignatureEngine {
 
         let authType = inferAuthenticationType(allowDeviceCredentials: allowDeviceCredentials)
 
-        context.evaluatePolicy(policy, localizedReason: promptMessage) { success, error in
+        context.evaluatePolicy(policy, localizedReason: Self.promptReason(promptMessage)) { success, error in
             DispatchQueue.main.async {
                 if success {
                     completion(.success(SimplePromptResult(
@@ -1385,7 +1465,7 @@ final class BiometricSignatureEngine {
                     )))
                 } else {
                     let nsError = error as NSError?
-                    let errorCode = self.mapLAError(nsError)
+                    let errorCode = buttons.outcome(self.mapLAError(nsError))
                     let errorMsg = error?.localizedDescription ?? "Authentication failed"
                     completion(.success(SimplePromptResult(
                         success: false,
@@ -1573,7 +1653,7 @@ final class BiometricSignatureEngine {
         }
     }
 
-    private func mapLAError(_ error: NSError?) -> BiometricError {
+    func mapLAError(_ error: NSError?) -> BiometricError {
         guard let error = error else { return .unknown }
 
         switch Int32(error.code) {
@@ -1582,8 +1662,10 @@ final class BiometricSignatureEngine {
         case kLAErrorSystemCancel:
             return .systemCanceled
         case kLAErrorUserFallback:
-            return .userCanceled
-        case kLAErrorBiometryNotAvailable:
+            return .userFallback
+        // The last two are macOS only: biometry comes from an accessory, such
+        // as a Touch ID keyboard, that isn't paired or connected.
+        case kLAErrorBiometryNotAvailable, kLAErrorBiometryNotPaired, kLAErrorBiometryDisconnected:
             return .notAvailable
         case kLAErrorBiometryNotEnrolled:
             return .notEnrolled
@@ -1915,9 +1997,10 @@ final class BiometricSignatureEngine {
     /// classifies the first layer whose domain we recognise: `LAErrorDomain` via
     /// `mapLAError`, `NSOSStatusErrorDomain` (e.g. `errSecUserCanceled` / -128 when
     /// the user cancels Face ID / Touch ID) via `mapSecError`. Returns `.unknown`
-    /// only if no layer in the chain is recognised.
-    private func classifySigningError(_ nsError: NSError?) -> BiometricError {
+    /// only if no layer is recognised. A nested button press takes precedence.
+    func classifyKeyError(_ nsError: NSError?) -> BiometricError {
         var current: NSError? = nsError
+        var first: BiometricError = .unknown
         while let err = current {
             let mapped: BiometricError
             switch err.domain {
@@ -1928,10 +2011,12 @@ final class BiometricSignatureEngine {
             default:
                 mapped = .unknown
             }
-            if mapped != .unknown { return mapped }
+            // Security can wrap a button press in a generic cancellation.
+            if mapped == .userFallback { return mapped }
+            if first == .unknown { first = mapped }
             current = err.userInfo[NSUnderlyingErrorKey] as? NSError
         }
-        return .unknown
+        return first
     }
 
     /// Renders a `SecKey` failure as a self-diagnosing string: the localized
@@ -1949,10 +2034,10 @@ final class BiometricSignatureEngine {
         return "\(nsError.localizedDescription) [\(chain.joined(separator: " -> "))]"
     }
 
-    private func performRsaSigning(keyAlias: String?, dataToSign: Data, prompt: String, cancelTitle: String?, signatureFormat: SignatureFormat, keyFormat: KeyFormat, authenticationType: AuthenticationType, completion: @escaping (Result<SignatureResult, Error>) -> Void) {
-        let keyResult = unwrapRsaKey(keyAlias: keyAlias, prompt: prompt, cancelTitle: cancelTitle)
+    private func performRsaSigning(keyAlias: String?, dataToSign: Data, prompt: String, buttons: PromptButtons, signatureFormat: SignatureFormat, keyFormat: KeyFormat, authenticationType: AuthenticationType, completion: @escaping (Result<SignatureResult, Error>) -> Void) {
+        let keyResult = unwrapRsaKey(keyAlias: keyAlias, prompt: prompt, buttons: buttons)
         guard let rsaPrivateKey = keyResult.key else {
-             let failure = refineFailure(keyResult.error, "Failed to access/unwrap RSA key", keyAlias: keyAlias)
+             let failure = refineFailure(buttons.outcome(keyResult.error), "Failed to access/unwrap RSA key", keyAlias: keyAlias)
              completion(.success(SignatureResult(signature: nil, signatureBytes: nil, publicKey: nil, error: failure.message, code: failure.code)))
              return
         }
@@ -1960,7 +2045,7 @@ final class BiometricSignatureEngine {
         var error: Unmanaged<CFError>?
         guard let signature = SecKeyCreateSignature(rsaPrivateKey, .rsaSignatureMessagePKCS1v15SHA256, dataToSign as CFData, &error) as Data? else {
              let nsError = (error?.takeRetainedValue()).map { $0 as Error as NSError }
-             let failure = refineFailure(classifySigningError(nsError), "Signing Error: \(describeSigningError(nsError))", keyAlias: keyAlias)
+             let failure = refineFailure(buttons.outcome(classifyKeyError(nsError)), "Signing Error: \(describeSigningError(nsError))", keyAlias: keyAlias)
              completion(.success(SignatureResult(signature: nil, signatureBytes: nil, publicKey: nil, error: failure.message, code: failure.code)))
              return
         }
@@ -1981,12 +2066,12 @@ final class BiometricSignatureEngine {
         )))
     }
 
-    private func performMlDsaSigning(record: MLDSAKeyRecord, keyAlias: String?, dataToSign: Data, prompt: String, cancelTitle: String?, signatureFormat: SignatureFormat, keyFormat: KeyFormat, authenticationType: AuthenticationType, completion: @escaping (Result<SignatureResult, Error>) -> Void) {
+    private func performMlDsaSigning(record: MLDSAKeyRecord, keyAlias: String?, dataToSign: Data, prompt: String, buttons: PromptButtons, signatureFormat: SignatureFormat, keyFormat: KeyFormat, authenticationType: AuthenticationType, completion: @escaping (Result<SignatureResult, Error>) -> Void) {
         // The Secure Enclave authenticates through this context when the
         // key's access control asks for it, as it does for the EC key.
         let context = LAContext()
         context.localizedReason = prompt
-        Self.applyCancelTitle(cancelTitle, to: context)
+        buttons.apply(to: context)
 
         let signature: Data
         do {
@@ -1996,7 +2081,7 @@ final class BiometricSignatureEngine {
             return
         } catch {
             let nsError = error as NSError
-            let failure = refineFailure(classifySigningError(nsError), "Signing Error: \(describeSigningError(nsError))", keyAlias: keyAlias)
+            let failure = refineFailure(buttons.outcome(classifyKeyError(nsError)), "Signing Error: \(describeSigningError(nsError))", keyAlias: keyAlias)
             completion(.success(SignatureResult(signature: nil, signatureBytes: nil, publicKey: nil, error: failure.message, code: failure.code)))
             return
         }
@@ -2012,10 +2097,10 @@ final class BiometricSignatureEngine {
         )))
     }
 
-    private func performEcSigning(keyAlias: String?, dataToSign: Data, prompt: String, cancelTitle: String?, signatureFormat: SignatureFormat, keyFormat: KeyFormat, authenticationType: AuthenticationType, completion: @escaping (Result<SignatureResult, Error>) -> Void) {
-        let keyResult = getEcPrivateKey(keyAlias: keyAlias, prompt: prompt, cancelTitle: cancelTitle)
+    private func performEcSigning(keyAlias: String?, dataToSign: Data, prompt: String, buttons: PromptButtons, signatureFormat: SignatureFormat, keyFormat: KeyFormat, authenticationType: AuthenticationType, completion: @escaping (Result<SignatureResult, Error>) -> Void) {
+        let keyResult = getEcPrivateKey(keyAlias: keyAlias, prompt: prompt, buttons: buttons)
         guard let ecKey = keyResult.key else {
-             let failure = refineFailure(keyResult.error, "EC Key not found or auth failed", keyAlias: keyAlias)
+             let failure = refineFailure(buttons.outcome(keyResult.error), "EC Key not found or auth failed", keyAlias: keyAlias)
              completion(.success(SignatureResult(signature: nil, signatureBytes: nil, publicKey: nil, error: failure.message, code: failure.code)))
              return
         }
@@ -2023,7 +2108,7 @@ final class BiometricSignatureEngine {
         var error: Unmanaged<CFError>?
         guard let signature = SecKeyCreateSignature(ecKey, .ecdsaSignatureMessageX962SHA256, dataToSign as CFData, &error) as Data? else {
               let nsError = (error?.takeRetainedValue()).map { $0 as Error as NSError }
-              let failure = refineFailure(classifySigningError(nsError), "Signing Error: \(describeSigningError(nsError))", keyAlias: keyAlias)
+              let failure = refineFailure(buttons.outcome(classifyKeyError(nsError)), "Signing Error: \(describeSigningError(nsError))", keyAlias: keyAlias)
               completion(.success(SignatureResult(signature: nil, signatureBytes: nil, publicKey: nil, error: failure.message, code: failure.code)))
               return
         }
@@ -2043,10 +2128,10 @@ final class BiometricSignatureEngine {
         )))
     }
 
-    private func performRsaDecryption(keyAlias: String?, ciphertext: Data, prompt: String, cancelTitle: String?, authenticationType: AuthenticationType, asText: Bool, completion: @escaping (Result<DecryptResult, Error>) -> Void) {
-        let keyResult = unwrapRsaKey(keyAlias: keyAlias, prompt: prompt, cancelTitle: cancelTitle)
+    private func performRsaDecryption(keyAlias: String?, ciphertext: Data, prompt: String, buttons: PromptButtons, authenticationType: AuthenticationType, asText: Bool, completion: @escaping (Result<DecryptResult, Error>) -> Void) {
+        let keyResult = unwrapRsaKey(keyAlias: keyAlias, prompt: prompt, buttons: buttons)
         guard let rsaPrivateKey = keyResult.key else {
-               let failure = refineFailure(keyResult.error, "Failed to access/unwrap RSA key", keyAlias: keyAlias)
+               let failure = refineFailure(buttons.outcome(keyResult.error), "Failed to access/unwrap RSA key", keyAlias: keyAlias)
                completion(.success(DecryptResult(decryptedData: nil, error: failure.message, code: failure.code)))
                return
         }
@@ -2078,10 +2163,10 @@ final class BiometricSignatureEngine {
         completion(.success(result))
     }
 
-    private func performEcDecryption(keyAlias: String?, ciphertext: Data, prompt: String, cancelTitle: String?, authenticationType: AuthenticationType, asText: Bool, completion: @escaping (Result<DecryptResult, Error>) -> Void) {
-         let keyResult = getEcPrivateKey(keyAlias: keyAlias, prompt: prompt, cancelTitle: cancelTitle)
+    private func performEcDecryption(keyAlias: String?, ciphertext: Data, prompt: String, buttons: PromptButtons, authenticationType: AuthenticationType, asText: Bool, completion: @escaping (Result<DecryptResult, Error>) -> Void) {
+         let keyResult = getEcPrivateKey(keyAlias: keyAlias, prompt: prompt, buttons: buttons)
          guard let ecKey = keyResult.key else {
-               let failure = refineFailure(keyResult.error, "EC Key not found or auth failed", keyAlias: keyAlias)
+               let failure = refineFailure(buttons.outcome(keyResult.error), "EC Key not found or auth failed", keyAlias: keyAlias)
                completion(.success(DecryptResult(decryptedData: nil, error: failure.message, code: failure.code)))
                return
         }
@@ -2097,8 +2182,9 @@ final class BiometricSignatureEngine {
         var error: Unmanaged<CFError>?
         guard let decrypted = SecKeyCreateDecryptedData(ecKey, .eciesEncryptionStandardX963SHA256AESGCM, ciphertext as CFData, &error) as Data?,
               let result = Self.decryptedResult(decrypted, asText: asText, authenticationType: authenticationType) else {
-             let msg = error?.takeRetainedValue().localizedDescription ?? "Unknown"
-             let failure = refineFailure(.unknown, "Decryption Error: \(msg)", keyAlias: keyAlias)
+             let nsError = (error?.takeRetainedValue()).map { $0 as Error as NSError }
+             let msg = nsError?.localizedDescription ?? "Unknown"
+             let failure = refineFailure(buttons.outcome(classifyKeyError(nsError)), "Decryption Error: \(msg)", keyAlias: keyAlias)
              completion(.success(DecryptResult(decryptedData: nil, error: failure.message, code: failure.code)))
              return
         }
@@ -2356,7 +2442,7 @@ final class BiometricSignatureEngine {
             ])
         }
         for query in genericQueries {
-            for item in try AppleKeychain.attributes(query) {
+            for item in try AppleKeychain.attributes(query, skippingProtected: true) {
                 guard let name = item[kSecAttrService as String] as? String,
                       (item[kSecAttrAccount as String] as? String) == name else { continue }
                 addTag(name, prefix: Constants.biometricKeyPrefix)
@@ -2370,7 +2456,7 @@ final class BiometricSignatureEngine {
         if dataProtection {
             query[kSecUseDataProtectionKeychain as String] = true
         }
-        for item in try AppleKeychain.attributes(query) {
+        for item in try AppleKeychain.attributes(query, skippingProtected: true) {
             guard let name = item[kSecAttrService as String] as? String,
                   let account = item[kSecAttrAccount as String] as? String else { continue }
             let domain = name == DomainState.service &&
@@ -2429,11 +2515,18 @@ final class BiometricSignatureEngine {
         return read(dataProtection: false)
     }
 
-    private func getEcPrivateKey(keyAlias: String?, prompt: String, cancelTitle: String?) -> (key: SecKey?, error: BiometricError) {
+    /// The key's stored credential policy takes precedence over the prompt settings.
+    private func keyPromptButtons(keyAlias: String?, cancel: String?, fallback: String?, allowDeviceCredentials: Bool) -> PromptButtons {
+        let requested = PromptButtons(cancel: cancel, fallback: fallback, allowDeviceCredentials: allowDeviceCredentials)
+        guard requested.offersFallback else { return requested }
+        return requested.forKey(usesDeviceCredentials: DeviceCredentialsSetting.read(keyAlias))
+    }
+
+    private func getEcPrivateKey(keyAlias: String?, prompt: String, buttons: PromptButtons) -> (key: SecKey?, error: BiometricError) {
         let tag = Constants.ecKeyAlias(keyAlias)
         let context = LAContext()
         context.localizedReason = prompt
-        Self.applyCancelTitle(cancelTitle, to: context)
+        buttons.apply(to: context)
 
         let query: [String: Any] = [
             kSecClass as String: kSecClassKey,
@@ -2451,7 +2544,7 @@ final class BiometricSignatureEngine {
         return (nil, mapSecError(status))
     }
 
-    private func unwrapRsaKey(keyAlias: String?, prompt: String, cancelTitle: String?) -> (key: SecKey?, error: BiometricError) {
+    private func unwrapRsaKey(keyAlias: String?, prompt: String, buttons: PromptButtons) -> (key: SecKey?, error: BiometricError) {
         // 1. Get Wrapped Data
         let (wrappedData, fetchStatus) = fetchWrappedRsaData(keyAlias)
         guard fetchStatus == errSecSuccess, let wrappedData else {
@@ -2459,7 +2552,7 @@ final class BiometricSignatureEngine {
         }
 
         // 2. Get EC Key (Auth logic handled by Secure Enclave)
-        let ecKeyResult = getEcPrivateKey(keyAlias: keyAlias, prompt: prompt, cancelTitle: cancelTitle)
+        let ecKeyResult = getEcPrivateKey(keyAlias: keyAlias, prompt: prompt, buttons: buttons)
         guard let ecKey = ecKeyResult.key else {
             return (nil, ecKeyResult.error)
         }
@@ -2468,11 +2561,7 @@ final class BiometricSignatureEngine {
         var error: Unmanaged<CFError>?
         guard var rsaData = SecKeyCreateDecryptedData(ecKey, .eciesEncryptionStandardX963SHA256AESGCM, wrappedData as CFData, &error) as Data? else {
             if let cfError = error?.takeRetainedValue() {
-                let nsError = cfError as Error as NSError
-                if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError,
-                   underlying.domain == LAErrorDomain {
-                    return (nil, mapLAError(underlying))
-                }
+                return (nil, classifyKeyError(cfError as Error as NSError))
             }
             return (nil, .unknown)
         }
@@ -2839,6 +2928,8 @@ extension BiometricSignatureEngine {
 
         let context = LAContext()
         context.localizedReason = prompt
+        // The Keychain read below only returns an OSStatus, which can't report a
+        // fallback tap, so this prompt never shows the custom fallback label.
         Self.applyCancelTitle(cancelTitle, to: context)
         let plaintext: Data
         do {

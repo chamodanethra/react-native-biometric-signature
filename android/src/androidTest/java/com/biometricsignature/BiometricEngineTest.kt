@@ -1,8 +1,11 @@
 package com.biometricsignature
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo as KeystoreKeyInfo
 import android.security.keystore.KeyProperties
+import android.os.Build
 import android.util.Base64
+import androidx.biometric.BiometricManager
 import androidx.fragment.app.FragmentActivity
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -10,17 +13,27 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.PublicKey
 import java.security.Signature
+import java.security.spec.ECGenParameterSpec
 import java.security.spec.X509EncodedKeySpec
 import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
 import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import org.bouncycastle.crypto.hpke.HPKE
 import org.bouncycastle.crypto.util.PublicKeyFactory
 import org.junit.After
 import org.junit.Assert.*
+import org.junit.Assume.assumeFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -136,6 +149,136 @@ class BiometricEngineTest {
         } finally {
             names.forEach { store.deleteIfPresent(Constants.biometricKeyAlias(it)) }
         }
+    }
+
+    @Test
+    fun replacingAHybridKeyLeavesOnlyTheNewPairUsable() {
+        val first = create(unattendedHybrid)
+        val sealedToFirst = eciesSeal(payload, decryptionKeyOf(first))
+
+        val second = create(unattendedHybrid)
+
+        assertEquals(second.error, BiometricError.SUCCESS, second.code)
+        assertEquals(AuthenticationType.UNKNOWN, second.authenticationType)
+        assertEquals(true, second.isHybridMode)
+        assertNotEquals(first.decryptingPublicKey, second.decryptingPublicKey)
+        assertArrayEquals(payload, open(eciesSeal(payload, decryptionKeyOf(second))).decryptedBytes)
+        assertNotEquals(BiometricError.SUCCESS, open(sealedToFirst).code)
+    }
+
+    @Test
+    fun theKeyThatSealsAHybridDecryptionKeyCanOnlyDecrypt() {
+        assertEquals(BiometricError.SUCCESS, create(unattendedHybrid).code)
+
+        val store = KeyStore.getInstance(Constants.KEYSTORE_PROVIDER).apply { load(null) }
+        val wrapKey = store.getKey(Constants.masterKeyAlias(alias), null) as SecretKey
+        val policy = SecretKeyFactory.getInstance(wrapKey.algorithm, Constants.KEYSTORE_PROVIDER)
+            .getKeySpec(wrapKey, KeystoreKeyInfo::class.java) as KeystoreKeyInfo
+
+        assertNull(wrapKey.encoded)
+        assertEquals(256, policy.keySize)
+        assertEquals(KeyProperties.PURPOSE_DECRYPT, policy.purposes)
+        assertFalse(policy.isUserAuthenticationRequired)
+    }
+
+    @Test
+    fun strictStrongBoxNeverStoresTheWrapKeyElsewhere() {
+        assumeTrue("StrongBox needs API 28", Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+        val keyManager = KeyManager(context, FileIOHelper(context))
+        assumeFalse("This device has a StrongBox", keyManager.deviceHasStrongBox())
+        val store = KeyStore.getInstance(Constants.KEYSTORE_PROVIDER).apply { load(null) }
+        fun import(strictStrongBox: Boolean) = keyManager.importMasterKey(
+            alias, ByteArray(Constants.MASTER_KEY_SIZE) { 1 },
+            useDeviceCredentials = false, invalidateOnEnrollment = false,
+            requireAuthentication = false, strictStrongBox = strictStrongBox
+        )
+
+        assertThrows(Exception::class.java) { import(strictStrongBox = true) }
+        assertFalse(store.containsAlias(Constants.masterKeyAlias(alias)))
+
+        import(strictStrongBox = false)
+        assertTrue(store.containsAlias(Constants.masterKeyAlias(alias)))
+    }
+
+    @Test
+    fun aHybridKeySurvivesAReplacementThatCannotPrompt() {
+        assumeTrue(
+            "A biometric is enrolled: the replacement would prompt",
+            BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) !=
+                BiometricManager.BIOMETRIC_SUCCESS
+        )
+        val existing = create(unattendedHybrid)
+        assertEquals(existing.error, BiometricError.SUCCESS, existing.code)
+
+        val refused = create(unattendedHybrid.copy(requireAuthentication = null))
+
+        assertNotEquals(BiometricError.SUCCESS, refused.code)
+        assertEquals(existing.publicKey, metadata().publicKey)
+        assertEquals(existing.decryptingPublicKey, metadata().decryptingPublicKey)
+        assertArrayEquals(payload, open(eciesSeal(payload, decryptionKeyOf(existing))).decryptedBytes)
+    }
+
+    /** Up to 3.0.0 the Keystore generated the AES key that is now imported under the same names. */
+    @Test
+    fun aDecryptionKeySealedByAnEarlierVersionStillDecrypts() {
+        assertEquals(BiometricError.SUCCESS, create(unattendedHybrid).code)
+        val wrapKey = KeyGenerator.getInstance("AES", Constants.KEYSTORE_PROVIDER).run {
+            init(KeyGenParameterSpec.Builder(
+                Constants.masterKeyAlias(alias), KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build())
+            generateKey()
+        }
+        val decryptionKey = newP256KeyPair()
+        val sealed = Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.ENCRYPT_MODE, wrapKey)
+            iv + doFinal(decryptionKey.private.encoded)
+        }
+        context.filesDir.resolve(Constants.ecWrappedFilename(alias)).writeBytes(sealed)
+        context.filesDir.resolve(Constants.ecPubFilename(alias)).writeBytes(decryptionKey.public.encoded)
+
+        val opened = open(eciesSeal(payload, decryptionKey.public))
+
+        assertEquals(opened.error, BiometricError.SUCCESS, opened.code)
+        assertArrayEquals(payload, opened.decryptedBytes)
+    }
+
+    private val unattendedHybrid = CreateKeysConfig(
+        keyTypes = listOf(KeyType.ECDSA_P256),
+        requireAuthentication = false,
+        decryptionAlgorithms = listOf(DecryptionAlgorithm.CLASSICAL)
+    )
+
+    private fun open(ciphertext: ByteArray) =
+        await<DecryptResult> { headless.decryptBytes(ciphertext, alias, null, null, it) }
+
+    private fun decryptionKeyOf(created: KeyCreationResult): PublicKey = KeyFactory.getInstance("EC")
+        .generatePublic(X509EncodedKeySpec(Base64.decode(created.decryptingPublicKey, Base64.DEFAULT)))
+
+    private fun newP256KeyPair() = KeyPairGenerator.getInstance("EC").run {
+        initialize(ECGenParameterSpec("secp256r1"))
+        generateKeyPair()
+    }
+
+    /** Seals [plaintext] to [recipient] as a server does. */
+    private fun eciesSeal(plaintext: ByteArray, recipient: PublicKey): ByteArray {
+        val ephemeral = newP256KeyPair()
+        val secret = KeyAgreement.getInstance("ECDH").run {
+            init(ephemeral.private)
+            doPhase(recipient, true)
+            generateSecret()
+        }
+        // X9.63 KDF: one SHA-256 block covers the 16-byte key and 12-byte IV.
+        val derived = MessageDigest.getInstance("SHA-256").digest(secret + byteArrayOf(0, 0, 0, 1))
+        val ciphertext = Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.ENCRYPT_MODE, SecretKeySpec(derived, 0, 16, "AES"), GCMParameterSpec(128, derived, 16, 12))
+            doFinal(plaintext)
+        }
+        // The encoded key ends with the uncompressed point.
+        return ephemeral.public.encoded.takeLast(Constants.EC_PUBKEY_SIZE).toByteArray() + ciphertext
     }
 
     @Test

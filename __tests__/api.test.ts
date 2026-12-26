@@ -537,6 +537,109 @@ describe('v3 native contract', () => {
   });
 });
 
+describe('prompt text and buttons', () => {
+  const fallbackButtonText = 'Use PIN instead';
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('forwards fallbackButtonText from every config that prompts', async () => {
+    const config = { fallbackButtonText };
+
+    await createKeys('vault', config);
+    await createSignature('payload', 'vault', config);
+    await createSignatureFromBytes([1], 'vault', config);
+    await decrypt('AA==', 'vault', 'base64', config);
+    await decryptBytes([1], 'vault', config);
+    await simplePrompt('Unlock', config);
+
+    for (const [call, position] of [
+      [nativeMock.createKeys, 1],
+      [nativeMock.createSignature, 2],
+      [nativeMock.createSignatureFromBytes, 2],
+      [nativeMock.decrypt, 3],
+      [nativeMock.decryptBytes, 2],
+      [nativeMock.simplePrompt, 1],
+    ] as const) {
+      expect(call.mock.calls[0]?.[position]).toMatchObject(config);
+    }
+  });
+
+  it('rejects a fallbackButtonText that is not a string', async () => {
+    const config = { fallbackButtonText: 1 } as never;
+    const message = 'config.fallbackButtonText must be a string.';
+
+    await expect(createKeys('vault', config)).rejects.toThrow(message);
+    await expect(createSignature('payload', 'vault', config)).rejects.toThrow(
+      message
+    );
+    await expect(decryptBytes([1], 'vault', config)).rejects.toThrow(message);
+    await expect(simplePrompt('Unlock', config)).rejects.toThrow(message);
+    expect(nativeMock.createKeys).not.toHaveBeenCalled();
+    expect(nativeMock.simplePrompt).not.toHaveBeenCalled();
+  });
+
+  it('reports the fallback button apart from a cancellation', async () => {
+    nativeMock.simplePrompt.mockResolvedValueOnce({
+      success: false,
+      code: 'userFallback',
+    });
+
+    await expect(
+      simplePrompt('Unlock', { fallbackButtonText })
+    ).resolves.toEqual({ success: false, code: 'userFallback' });
+    expect(normalizeBiometricError('LAErrorUserFallback')).toBe('userFallback');
+    expect(normalizeBiometricError('LAErrorUserCancel')).toBe('userCanceled');
+  });
+
+  it.each(['', ' \n\t'])('shows the default text for %j', async (blank) => {
+    await createKeys('vault', null, 'base64', blank);
+    await createSignature('payload', 'vault', null, 'base64', 'base64', blank);
+    await decryptBytes([1], 'vault', null, blank);
+    await simplePrompt(blank);
+
+    expect(nativeMock.createKeys.mock.calls[0]?.[3]).toBe(
+      'Authenticate to create a biometric key'
+    );
+    expect(nativeMock.createSignature.mock.calls[0]?.[5]).toBe(
+      'Authenticate to create a signature'
+    );
+    expect(nativeMock.decryptBytes.mock.calls[0]?.[3]).toBe(
+      'Authenticate to decrypt'
+    );
+    expect(nativeMock.simplePrompt.mock.calls[0]?.[0]).toBe('Authenticate');
+  });
+
+  it('still rejects a prompt message that is missing or not a string', async () => {
+    await expect(simplePrompt(undefined as never)).rejects.toThrow(TypeError);
+    await expect(simplePrompt(null as never)).rejects.toThrow(TypeError);
+    await expect(simplePrompt(1 as never)).rejects.toThrow(TypeError);
+    await expect(createKeys(null, null, 'base64', {} as never)).rejects.toThrow(
+      TypeError
+    );
+    expect(nativeMock.simplePrompt).not.toHaveBeenCalled();
+    expect(nativeMock.createKeys).not.toHaveBeenCalled();
+  });
+
+  it('tells a failed attestation apart from an unavailable sensor', async () => {
+    const attestation = {
+      code: 'notAvailable',
+      error: 'keys not provisioned',
+      attestationErrorCode: 'notAvailable',
+      attestationError: 'keys not provisioned',
+    };
+    const sensor = { code: 'notAvailable', error: 'sensor unavailable' };
+    nativeMock.createKeys
+      .mockResolvedValueOnce(attestation)
+      .mockResolvedValueOnce(sensor);
+    const config = { attestationChallenge: [1] };
+
+    await expect(createKeys(null, config)).resolves.toEqual(attestation);
+    await expect(createKeys(null, config)).resolves.toEqual(sensor);
+  });
+});
+
 describe('alias identity and migration', () => {
   const legacy = '🔑'.repeat(33);
   const unavailable = Object.assign(new Error('Try again'), {

@@ -62,16 +62,33 @@ enum BiometricBridge {
             useDeviceCredentials: flag(config, "useDeviceCredentials"),
             decryptionAlgorithms: choices(field(config, "decryptionAlgorithms"), "decryptionAlgorithms"),
             cancelButtonText: config?["cancelButtonText"] as? String,
+            fallbackButtonText: config?["fallbackButtonText"] as? String,
             failIfExists: flag(config, "failIfExists"),
             requireAuthentication: flag(config, "requireAuthentication"),
             attestationChallenge: challenge.map { try bytes($0, field: "attestationChallenge") },
             attestationMode: mode)
     }
 
+    static func signing(_ config: NSDictionary?) throws -> CreateSignatureConfig {
+        try CreateSignatureConfig(
+            cancelButtonText: config?["cancelButtonText"] as? String,
+            fallbackButtonText: config?["fallbackButtonText"] as? String,
+            allowDeviceCredentials: flag(config, "allowDeviceCredentials"))
+    }
+
     static func decryption(_ config: NSDictionary?) throws -> DecryptConfig {
         try DecryptConfig(
             cancelButtonText: config?["cancelButtonText"] as? String,
+            fallbackButtonText: config?["fallbackButtonText"] as? String,
+            allowDeviceCredentials: flag(config, "allowDeviceCredentials"),
             info: field(config, "info").map { try bytes($0, field: "info") })
+    }
+
+    static func simplePrompt(_ config: NSDictionary?) throws -> SimplePromptConfig {
+        try SimplePromptConfig(
+            cancelButtonText: config?["cancelButtonText"] as? String,
+            fallbackButtonText: config?["fallbackButtonText"] as? String,
+            allowDeviceCredentials: flag(config, "allowDeviceCredentials"))
     }
 
     static func aliases(_ values: [String?]) -> [Any] {

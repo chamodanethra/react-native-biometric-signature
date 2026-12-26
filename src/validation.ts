@@ -15,6 +15,7 @@ const ATTESTATION_MODES = [
   'preferred',
   'disabled',
 ] as const;
+const DEFAULT_PROMPT_MESSAGE = 'Authenticate';
 
 export function assertOneOf<T extends string>(
   value: unknown,
@@ -52,15 +53,16 @@ export function bytes(value: ByteInput, name: string): number[] {
   return copy;
 }
 
+/** A blank message shows the default text. Only `fallback` makes it optional. */
 export function promptMessage(
   value: string | null | undefined,
   fallback?: string
 ): string {
   const message = value ?? fallback;
-  if (typeof message !== 'string' || !message.length) {
-    throw new TypeError('promptMessage must be a non-empty string.');
+  if (typeof message !== 'string') {
+    throw new TypeError('promptMessage must be a string.');
   }
-  return message;
+  return message.trim() ? message : (fallback ?? DEFAULT_PROMPT_MESSAGE);
 }
 
 export function normalizeConfig(
@@ -94,6 +96,7 @@ export function normalizeConfig(
     'promptSubtitle',
     'promptDescription',
     'cancelButtonText',
+    'fallbackButtonText',
     'subtitle',
     'description',
   ]) {

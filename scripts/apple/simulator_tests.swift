@@ -49,6 +49,8 @@ struct SimulatorTests {
         precondition(unsupported["code"] as? String == "notSupported")
         let strict = await create(alias, type, options: ["attestationChallenge": [1, 2]])
         precondition(strict["code"] as? String == "notSupported")
+        precondition(strict["attestationErrorCode"] as? String == "notSupported")
+        precondition(strict["attestationError"] as? String == strict["error"] as? String)
         let stale = await create(alias, type, options: ["enableDecryption": false])
         precondition(stale["code"] as? String == "invalidInput")
 
@@ -77,6 +79,29 @@ struct SimulatorTests {
         let replaced = await create(alias, type)
         precondition(replaced["code"] as? String == "success" && replaced["publicKey"] as? String != created["publicKey"] as? String)
         print("\(type) signing, decryption and alias preservation passed")
+    }
+
+    /// The simulator never protects an item, so listing beside one that needs
+    /// the user can only be checked on an iPhone.
+    private static func bulkDeletion() async {
+        let password = AppleKeychain.password(service: "another-library", account: "password")
+        let item = password.merging([kSecValueData as String: bytes]) { _, new in new }
+        precondition(SecItemAdd(item as CFDictionary, nil) == errSecSuccess)
+        let seed = Data(repeating: 7, count: XWingFormat.seedLength)
+        for alias in ["orphan-1", "orphan-2"] {
+            let status = XWingSeedStore.save(
+                seed, keyAlias: alias, protection: .accessible(kSecAttrAccessibleWhenUnlockedThisDeviceOnly))
+            precondition(status == errSecSuccess)
+        }
+        precondition(XWingSeedStore.deleteAll())
+        precondition((try? XWingSeedStore.aliases())?.isEmpty == true)
+
+        let cleared: Bool = await call { bridge.deleteAllKeys($0, reject: $1) }
+        let empty: [Any] = await call { bridge.listKeyAliases($0, reject: $1) }
+        precondition(cleared && empty.isEmpty)
+        precondition((try? AppleKeychain.data(password)) == bytes, "Changed an item of another library")
+        precondition(AppleKeychain.remove(password))
+        print("Bulk deletion passed")
     }
 
     static func main() async throws {
@@ -116,9 +141,8 @@ struct SimulatorTests {
         precondition(wrong["code"] as? String == "invalidInput")
         print("X-Wing HPKE round trip and info binding passed")
         let deleted: Bool = await call { bridge.deleteKeys("pair", resolve: $0, reject: $1) }
-        let cleared: Bool = await call { bridge.deleteAllKeys($0, reject: $1) }
-        let empty: [Any] = await call { bridge.listKeyAliases($0, reject: $1) }
-        precondition(deleted && cleared && empty.isEmpty)
+        precondition(deleted)
+        await bulkDeletion()
         print("Simulator Keychain checks passed")
     }
 }
