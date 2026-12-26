@@ -176,6 +176,18 @@ enum AppleKeychain {
             return .some(String(account.dropFirst("alias:".count)))
         }
     }
+
+    /// The tag of every elliptic curve key, leaving out keys that need the
+    /// user to be read. The library's own don't: they are in the Secure Enclave.
+    static func ecKeyTags(copyMatching: CopyMatching = SecItemCopyMatching) throws -> [String] {
+        let keys = try attributes([
+            kSecClass as String: kSecClassKey,
+            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom
+        ], skippingProtected: true, copyMatching: copyMatching)
+        return keys.compactMap { key in
+            (key[kSecAttrApplicationTag as String] as? Data).flatMap { String(data: $0, encoding: .utf8) }
+        }
+    }
 }
 
 /// Old builds shared one metadata record between the unnamed key and a

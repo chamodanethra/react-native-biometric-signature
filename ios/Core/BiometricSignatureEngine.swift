@@ -2420,19 +2420,12 @@ final class BiometricSignatureEngine {
             aliases.insert(nil)
         }
 #endif
-        let keys = try AppleKeychain.attributes([
-            kSecClass as String: kSecClassKey,
-            kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom
-        ])
         func addTag(_ tag: String, prefix: String) {
             if tag == prefix { aliases.insert(nil) }
             if tag.hasPrefix(prefix + "_") { aliases.insert(String(tag.dropFirst(prefix.count + 1))) }
         }
-        for key in keys {
-            if let bytes = key[kSecAttrApplicationTag as String] as? Data,
-               let tag = String(data: bytes, encoding: .utf8) {
-                addTag(tag, prefix: Constants.ecKeyPrefix)
-            }
+        for tag in try AppleKeychain.ecKeyTags() {
+            addTag(tag, prefix: Constants.ecKeyPrefix)
         }
         var genericQueries: [[String: Any]] = [[kSecClass as String: kSecClassGenericPassword]]
         if Constants.useDataProtectionOnMac {

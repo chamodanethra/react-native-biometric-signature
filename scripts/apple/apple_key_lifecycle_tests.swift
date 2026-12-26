@@ -80,8 +80,12 @@ struct AppleKeyLifecycleTests {
         let accounts = ["default", "alias:default", "alias:work", "another library"].map { [kSecAttrAccount as String: $0] }
         let found = try AppleKeychain.aliases([:], copyMatching: keychain(accounts, locked: false))
         precondition(found == [nil, "default", "work"])
+        let tags = [Data("com.visionflutter.eckey_work".utf8), Data([0xff])].map { [kSecAttrApplicationTag as String: $0] }
+        let keys = try AppleKeychain.ecKeyTags(copyMatching: keychain(tags, locked: false))
+        precondition(keys == ["com.visionflutter.eckey_work"])
         // An incomplete list would look like deleted keys.
         precondition((try? AppleKeychain.aliases([:], copyMatching: keychain(accounts, locked: true))) == nil)
+        precondition((try? AppleKeychain.ecKeyTags(copyMatching: keychain(tags, locked: true))) == nil)
         // A check for one key must not take a protected item for a missing one.
         precondition((try? AppleKeychain.attributes([:], copyMatching: keychain(accounts, locked: false))) == nil)
     }
