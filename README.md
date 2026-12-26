@@ -2,7 +2,7 @@
 
 Sign a server challenge, decrypt a message or show a local authentication prompt on Android and iOS. The library uses Android Keystore and Apple's Keychain and Secure Enclave. JavaScript receives public keys and operation results. Private keys stay in native code.
 
-Version 3 follows the key selection, wire formats and storage conventions of [Flutter biometric_signature 14.1.0](https://github.com/chamodanethra/biometric_signature/tree/565a83444b9b47f25ce714f21fffa516aee2d3a5). It supports both TurboModules and the legacy React Native bridge.
+Version 3 follows the key selection, wire formats and storage conventions of [Flutter biometric_signature 14.2.0](https://github.com/chamodanethra/biometric_signature/tree/e4dae2fb3ef306e0cff4cbdc7c568ede567cf9ba). It supports both TurboModules and the legacy React Native bridge.
 
 > **Upgrading from 2.0.1?** Read the [migration guide](./MIGRATION.md) before changing the binary. Android 2.x decryption records need a migration while 2.x can still read them. Calling `createKeys` on an occupied alias replaces the key by default.
 
@@ -12,7 +12,7 @@ Version 3 follows the key selection, wire formats and storage conventions of [Fl
 npm install react-native-biometric-signature@3
 ```
 
-To test a local checkout before publication, run `npm ci` and `npm pack` in the library, then install the resulting `react-native-biometric-signature-3.0.0.tgz` in your app. Rebuild both native targets after changing the library or provider configuration.
+To test a local checkout before publication, run `npm ci` and `npm pack` in the library, then install the resulting `react-native-biometric-signature-3.1.0.tgz` in your app. Rebuild both native targets after changing the library or provider configuration.
 
 ### Expo
 
@@ -137,7 +137,7 @@ This can pair ML-DSA with X-Wing. If only classical decryption is available, sel
 | Creation option | Behavior |
 | --- | --- |
 | `requireAuthentication` | Defaults to `true`. Setting it to `false` allows unattended operations and suppresses prompts, including creation. Such a key cannot establish user presence. |
-| `enforceBiometric` | Defaults to `false`. Requests authentication during creation. Wrapping a separate decryption key may itself require authentication. |
+| `enforceBiometric` | Defaults to `false`. Requests authentication during creation, before an existing key is replaced. On Android, a P-256 key that decrypts with `classical` prompts either way unless `requireAuthentication` is `false`. |
 | `setInvalidatedByBiometricEnrollment` | Defaults to `true` for biometric-only keys. Enrollment changes may invalidate the key. Credential-enabled and unattended keys have different guarantees. |
 | `useDeviceCredentials` | Enables a device credential at creation where supported. On Android API 30+ also pass `allowDeviceCredentials: true` at use time to offer it. On iOS the Keychain policy is set at creation. |
 | `useStrongBox` | Android only. `true` requires StrongBox and refuses a weaker fallback. Otherwise StrongBox is best effort for eligible keys. |
@@ -160,6 +160,40 @@ const prompt = await simplePrompt('Unlock saved items', {
 
 On Android, `biometricHardware` lists reported face, fingerprint and iris hardware regardless of enrollment. An empty array means none of these features was advertised. iOS has no such list. `availableBiometrics` estimates eligible prompt types. Check `canAuthenticate`, `hasEnrolledBiometrics` and `reason` separately. Android `simplePrompt` uses the strength checked for availability. `weak` accepts Class 2 or 3. The default is `strong` and cryptographic operations require Class 3 for biometric authentication.
 
+### Prompt buttons
+
+Set `fallbackButtonText` to offer another way to continue, such as your own password screen. It labels a button on prompts that accept only biometrics. Tapping that button returns `userFallback`.
+
+```ts
+import { createSignature } from 'react-native-biometric-signature';
+
+export async function approve(request: string) {
+  const proof = await createSignature(request, 'login', {
+    cancelButtonText: 'Not now',
+    fallbackButtonText: 'Use password',
+  });
+  if (proof.code === 'userFallback') return { usePassword: true };
+  if (proof.code === 'userCanceled') return null;
+  if (proof.code !== 'success' || !proof.signature) {
+    throw new Error(proof.code ?? 'Signing failed');
+  }
+  return { signature: proof.signature };
+}
+```
+
+| The user | Android | iOS | `code` |
+| --- | --- | --- | --- |
+| Dismisses the prompt | Back, a tap outside or the Cancel button | Cancel | `userCanceled` |
+| Chooses the fallback | The button takes the place of Cancel | The button appears beside Cancel when the system offers a fallback, for example after failed Face ID scans | `userFallback` |
+
+The label is ignored when it is blank and when the prompt accepts device credentials, through `allowDeviceCredentials` or, during creation, `useDeviceCredentials`. A blank `cancelButtonText` or `promptMessage` shows the default text.
+
+Signing and decryption on iOS have further limits:
+
+- The key's own policy decides whether the passcode is accepted. There, `allowDeviceCredentials: true` only turns off the label.
+- The label applies only to keys whose stored policy forbids the passcode. Older keys may lack that record.
+- X-Wing decryption and the migration of a legacy RSA key ignore the label. If the system shows its own button there for a biometric-only key, tapping it returns `authenticationFailed`.
+
 ### Android signing-key attestation
 
 Provide a fresh, server-generated `attestationChallenge` of 1–128 bytes at creation. Omitting the challenge skips attestation.
@@ -171,7 +205,7 @@ Provide a fresh, server-generated `attestationChallenge` of 1–128 bytes at cre
 | `preferred` | Permit an unattested key after an attestation failure. |
 | `disabled` | Ignore the challenge. |
 
-Check `attestationErrorCode` and `attestationError` even on successful creation when allowing fallback. `attestationCertificateChain` contains DER certificates as `number[][]`, leaf first. Verify the chain and extension on a trusted server, including trusted roots, revocation, the exact challenge, registered key, app identity and required hardware and authorization policies. Follow [Android's attestation verification guide](https://developer.android.com/privacy-and-security/security-key-attestation). The signing chain does not attest a separate decrypting key.
+`attestationErrorCode` and `attestationError` are set when creation fails because the key could not be attested, and when it falls back to an unattested key. Check `code` to tell the two apart. A failure without `attestationErrorCode` has another cause, such as an unavailable sensor. `attestationCertificateChain` contains DER certificates as `number[][]`, leaf first. Verify the chain and extension on a trusted server, including trusted roots, revocation, the exact challenge, registered key, app identity and required hardware and authorization policies. Follow [Android's attestation verification guide](https://developer.android.com/privacy-and-security/security-key-attestation). The signing chain does not attest a separate decrypting key.
 
 ## Decryption
 
@@ -238,7 +272,7 @@ All operations return promises. The table lists arguments in call order, with `?
 
 `useBiometricAvailability({ biometricStrength: 'strong' })` refreshes on mount by default. `useBiometricSignature({ keyAlias: 'login', refreshAvailabilityOnMount: true })` exposes the operations, `isLoading`, `error`, `availability` and the last key info, signature, decryption and prompt results. Omitted aliases inherit the hook's alias. Explicit `null` selects the default key.
 
-Check `code === 'success'` on creation, signing, decryption and prompt results. Handle `userCanceled` and `systemCanceled` without changing enrollment. For `notInteractive`, wait for the foreground. For `keyInvalidated` or `keyNotFound`, use your recovery flow before re-enrollment. See [all error codes and options](./src/types.ts).
+Check `code === 'success'` on creation, signing, decryption and prompt results. Handle `userCanceled` and `systemCanceled` without changing enrollment. Android usually reports sending the app to the background as `userCanceled`. On `userFallback`, show [your own alternative](#prompt-buttons). For `notInteractive`, wait for the foreground. For `keyInvalidated` or `keyNotFound`, use your recovery flow before re-enrollment. Minor releases can add codes, so give a `switch` over them a default. See [all error codes and options](./src/types.ts).
 
 Malformed arguments can reject with `TypeError`. Metadata and enumeration calls can reject with `notAvailable` on temporary store errors. Retry before treating any key as absent. A `false` deletion result means cleanup could be incomplete. Keep enough information to retry it.
 

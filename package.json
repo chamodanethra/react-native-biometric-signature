@@ -1,6 +1,6 @@
 {
   "name": "react-native-biometric-signature",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "React Native biometric signing and decryption for Android and iOS with key attestation, ML-DSA and optional X-Wing HPKE.",
   "main": "./lib/commonjs/index.js",
   "module": "./lib/module/index.js",
