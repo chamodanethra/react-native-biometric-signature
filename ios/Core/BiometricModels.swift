@@ -10,6 +10,7 @@ enum BiometricError: String {
     case success, userCanceled, notAvailable, notEnrolled, lockedOut, lockedOutPermanent
     case keyNotFound, keyInvalidated, unknown, invalidInput, notSupported, systemCanceled
     case promptError, keyAlreadyExists, passcodeNotSet, authenticationFailed, notInteractive
+    case userFallback
 }
 
 enum KeySecurityLevel: String { case secureEnclave, software }
@@ -47,6 +48,7 @@ struct CreateKeysConfig {
     var useDeviceCredentials: Bool?
     var decryptionAlgorithms: [DecryptionAlgorithm]?
     var cancelButtonText: String?
+    var fallbackButtonText: String?
     var failIfExists: Bool?
     var requireAuthentication: Bool?
     var attestationChallenge: Data?
@@ -55,15 +57,20 @@ struct CreateKeysConfig {
 
 struct CreateSignatureConfig {
     var cancelButtonText: String?
+    var fallbackButtonText: String?
+    var allowDeviceCredentials: Bool?
 }
 
 struct DecryptConfig {
     var cancelButtonText: String?
+    var fallbackButtonText: String?
+    var allowDeviceCredentials: Bool?
     var info: Data?
 }
 
 struct SimplePromptConfig {
     var cancelButtonText: String?
+    var fallbackButtonText: String?
     var allowDeviceCredentials: Bool?
 }
 

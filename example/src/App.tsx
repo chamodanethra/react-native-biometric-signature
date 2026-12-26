@@ -65,6 +65,7 @@ export default function App() {
   const [tab, setTab] = useState<(typeof tabs)[number]>('Device');
   const [strength, setStrength] = useState<BiometricStrength>('strong');
   const [credentials, setCredentials] = useState(false);
+  const [fallback, setFallback] = useState('');
   const [name, setName] = useState('login');
   const alias = name || null;
   const [types, setTypes] = useState<KeyType[]>(['rsa2048']);
@@ -194,6 +195,7 @@ export default function App() {
       requireAuthentication: interactive,
       enforceBiometric: enforce,
       useDeviceCredentials: credentials,
+      fallbackButtonText: fallback,
       setInvalidatedByBiometricEnrollment: enroll,
       useStrongBox: strongBox,
       attestationMode: attestation,
@@ -214,7 +216,18 @@ export default function App() {
       throw new Error('Cleanup was incomplete. Keep your records and retry.');
     return { deleted: true };
   }
-  const prompt = { allowDeviceCredentials: credentials };
+  const prompt = {
+    allowDeviceCredentials: credentials,
+    fallbackButtonText: fallback,
+  };
+  const fallbackField = (
+    <Field
+      title="Fallback button · biometric-only prompts"
+      value={fallback}
+      change={setFallback}
+      hint="Use password"
+    />
+  );
   async function decrypt() {
     const live = await getKeyInfo(alias, true);
     if (
@@ -246,7 +259,7 @@ export default function App() {
       contentInsetAdjustmentBehavior="automatic"
     >
       <StatusBar style="dark" />
-      <Text style={s.kicker}>BIOMETRIC SIGNATURE / 3.0</Text>
+      <Text style={s.kicker}>BIOMETRIC SIGNATURE / 3.1</Text>
       <Text style={s.title}>API explorer</Text>
       <View
         style={s.bodyGroup}
@@ -299,6 +312,7 @@ export default function App() {
                 value={credentials}
                 change={setCredentials}
               />
+              {fallbackField}
               <Button
                 title="Try prompt"
                 onPress={() =>
@@ -385,6 +399,7 @@ export default function App() {
                     value={enroll}
                     change={setEnroll}
                   />
+                  {fallbackField}
                 </>
               ) : (
                 <Text style={s.hint}>
@@ -468,6 +483,7 @@ export default function App() {
                 change={setCredentials}
               />
             )}
+            {fallbackField}
             <Button
               title="Sign"
               onPress={() =>
@@ -517,6 +533,7 @@ export default function App() {
                 change={setCredentials}
               />
             )}
+            {fallbackField}
             <Button
               title="Decrypt"
               disabled={!cipher || !recipient(key)}

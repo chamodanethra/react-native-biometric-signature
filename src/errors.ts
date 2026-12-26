@@ -19,6 +19,7 @@ const BIOMETRIC_ERROR_VALUES: readonly BiometricError[] = [
   'passcodeNotSet',
   'authenticationFailed',
   'notInteractive',
+  'userFallback',
 ];
 
 const NATIVE_ERROR_ALIASES: Record<string, BiometricError> = {
@@ -41,7 +42,7 @@ const NATIVE_ERROR_ALIASES: Record<string, BiometricError> = {
   LAErrorPasscodeNotSet: 'passcodeNotSet',
   LAErrorSystemCancel: 'systemCanceled',
   LAErrorUserCancel: 'userCanceled',
-  LAErrorUserFallback: 'userCanceled',
+  LAErrorUserFallback: 'userFallback',
   NoSuchAlgorithmException: 'notSupported',
   NoSuchProviderException: 'notSupported',
   NotAvailable: 'notAvailable',

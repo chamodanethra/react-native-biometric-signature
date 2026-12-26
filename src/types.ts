@@ -16,6 +16,11 @@ export type BiometricStrength = 'strong' | 'weak';
  *
  * Android distinguishes `lockedOutPermanent` (unlock with device credentials)
  * and `securityUpdateRequired`. iOS maps LAError.biometryLockout to `lockedOut`.
+ * `userFallback` is returned only while `fallbackButtonText` is in effect; Cancel
+ * buttons return `userCanceled`. Android usually reports sending the app to the
+ * background as `userCanceled`, and iOS as `systemCanceled`.
+ *
+ * Minor releases may add values, so give a `switch` over them a default.
  */
 export type BiometricError =
   | 'success'
@@ -35,7 +40,8 @@ export type BiometricError =
   | 'keyAlreadyExists'
   | 'passcodeNotSet'
   | 'authenticationFailed'
-  | 'notInteractive';
+  | 'notInteractive'
+  | 'userFallback';
 
 export type KeyType =
   | 'rsa2048'
@@ -89,6 +95,11 @@ export interface KeyCreationResult {
   attestationCertificateChain?: number[][];
   /** Applies only to the signing key. */
   securityLevel?: KeySecurityLevel;
+  /**
+   * Why the key could not be attested. Set when `attestationMode` fell back to an
+   * unattested key, and when creation failed because of attestation. `code` then
+   * has the same value. Unset when creation failed for another reason.
+   */
   attestationErrorCode?: BiometricError;
   attestationError?: string;
   isHybridMode?: boolean;
@@ -135,6 +146,11 @@ export interface KeyInfo {
 export interface CreateKeysConfig {
   /** Signing preferences in order. Defaults to ['rsa2048']. */
   keyTypes?: readonly KeyType[];
+  /**
+   * Authenticate before creating the key. On Android, an `ecdsaP256` key that
+   * decrypts with `classical` prompts either way unless `requireAuthentication`
+   * is false. The prompt comes before an existing key is replaced.
+   */
   enforceBiometric?: boolean;
   setInvalidatedByBiometricEnrollment?: boolean;
   useDeviceCredentials?: boolean;
@@ -145,6 +161,13 @@ export interface CreateKeysConfig {
   promptSubtitle?: string;
   promptDescription?: string;
   cancelButtonText?: string;
+  /**
+   * Label for a button that offers another way to continue. Tapping it returns
+   * `userFallback`. Android shows it in place of Cancel. iOS keeps Cancel and
+   * decides when to show the button. Ignored when blank or when
+   * `useDeviceCredentials` is true.
+   */
+  fallbackButtonText?: string;
   /** Set true to prevent replacement of an existing key. Defaults to false. */
   failIfExists?: boolean;
   /** Defaults to true. False permits use without verifying user presence. */
@@ -158,7 +181,22 @@ export interface CreateSignatureConfig {
   promptSubtitle?: string;
   promptDescription?: string;
   cancelButtonText?: string;
+  /**
+   * On Android, whether to accept the PIN, pattern or password. On iOS the
+   * key's own `useDeviceCredentials` decides that, and true only turns off
+   * `fallbackButtonText`.
+   */
   allowDeviceCredentials?: boolean;
+  /**
+   * Label for a button that offers another way to continue. Tapping it returns
+   * `userFallback`. Android shows it in place of Cancel. iOS keeps Cancel and
+   * decides when to show the button. Ignored when blank or when
+   * `allowDeviceCredentials` is true.
+   *
+   * iOS also needs a key whose stored policy requires biometrics only. It ignores
+   * the label for X-Wing decryption and while migrating a legacy RSA key.
+   */
+  fallbackButtonText?: string;
 }
 
 export interface DecryptConfig extends CreateSignatureConfig {
@@ -170,6 +208,13 @@ export interface SimplePromptConfig {
   subtitle?: string;
   description?: string;
   cancelButtonText?: string;
+  /**
+   * Label for a button that offers another way to continue. Tapping it returns
+   * `userFallback`. Android shows it in place of Cancel. iOS keeps Cancel and
+   * decides when to show the button. Ignored when blank or when
+   * `allowDeviceCredentials` is true.
+   */
+  fallbackButtonText?: string;
   allowDeviceCredentials?: boolean;
   biometricStrength?: BiometricStrength;
 }

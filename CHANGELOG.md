@@ -1,5 +1,28 @@
 # Changelog
 
+## 3.1.0
+
+This release ports the Android and iOS changes from Flutter `biometric_signature` 14.2.0. It adds a custom fallback button to biometric prompts. It fixes a way to lose a P-256 key on Android and failing bulk deletion on iOS, and it reports more precise error codes. Some codes change for every app, so read the upgrade notes first.
+
+### Upgrade notes
+
+- **Rebuild the app** so that the JS and native code match. Existing keys keep working.
+- **`BiometricError` has a new value**, `userFallback`. An exhaustive `switch` needs the new case or a default. More values may follow in minor releases. `normalizeBiometricError` now maps `LAErrorUserFallback` to it.
+- **Android error codes:** a prompt that the system cancels returns `systemCanceled` instead of `userCanceled`. Sending the app to the background usually still returns `userCanceled`. Insufficient storage returns `unknown` instead of `systemCanceled`. A sensor that becomes unavailable while the prompt is open returns `notAvailable` instead of `unknown`.
+- **iOS error codes:** when its prompt fails, `createKeys` with `enforceBiometric` returns the cause, such as `lockedOut`, `notEnrolled`, `passcodeNotSet` or `notAvailable`. It used to return `userCanceled` every time. P-256 decryption and RSA operations can return `userCanceled`, `lockedOut` or `authenticationFailed` where they returned `unknown`.
+- **`attestationErrorCode` is also set when `createKeys` fails** because the key cannot be attested. It then has the same value as `code`, and `attestationError` has the details. If your code takes these fields to mean that an unattested key was created, check `code` as well.
+
+### Added
+
+- `fallbackButtonText` on creation, signing, decryption and `simplePrompt`. On prompts that accept only biometrics it labels a button for another way to continue, such as "Use password". Tapping it returns `userFallback`. Android shows it in place of Cancel. iOS keeps Cancel and adds the button when the system offers a fallback. See [Prompt buttons](./README.md#prompt-buttons) for when the label is ignored.
+
+### Fixed
+
+- **Android:** cancelling the prompt while replacing a P-256 key that decrypts with `classical` no longer loses the old key. Creating such a key now prompts before anything is deleted, and only once. With `enforceBiometric` it used to prompt twice. The AES key that protects the decryption key is now made in app memory and imported into the Keystore, where it can only decrypt. `useStrongBox: true` still requires StrongBox for it.
+- **iOS:** `listKeyAliases` and `deleteAllKeys` work when the app's Keychain holds an item that needs the user, such as an X-Wing key with `requireAuthentication` (the default), or a password or key that another library keeps behind Face ID. Such an item made `listKeyAliases` reject with `notAvailable` and `deleteAllKeys` return `false` without deleting anything.
+- **iOS:** the `createKeys` prompt offers the passcode when `useDeviceCredentials` is true. Its passcode button was always hidden.
+- A blank `promptMessage` shows the default text instead of rejecting with a `TypeError`, and a blank `cancelButtonText` shows the default label.
+
 ## 3.0.0
 
 This release ports the Android and iOS changes from Flutter `biometric_signature` 12.0.1 through 14.1.0. **Read the [migration guide](./MIGRATION.md) before upgrading**, especially if version 2.0.1 created Android decryption keys.

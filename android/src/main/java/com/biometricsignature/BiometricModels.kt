@@ -42,7 +42,8 @@ internal enum class BiometricError(override val wire: String) : WireValue {
     KEY_ALREADY_EXISTS("keyAlreadyExists"),
     PASSCODE_NOT_SET("passcodeNotSet"),
     AUTHENTICATION_FAILED("authenticationFailed"),
-    NOT_INTERACTIVE("notInteractive")
+    NOT_INTERACTIVE("notInteractive"),
+    USER_FALLBACK("userFallback")
 }
 
 internal enum class KeySecurityLevel(override val wire: String) : WireValue {
@@ -160,6 +161,7 @@ internal data class CreateKeysConfig(
     val promptSubtitle: String? = null,
     val promptDescription: String? = null,
     val cancelButtonText: String? = null,
+    val fallbackButtonText: String? = null,
     val failIfExists: Boolean? = null,
     val requireAuthentication: Boolean? = null,
     val attestationChallenge: ByteArray? = null,
@@ -170,6 +172,7 @@ internal data class CreateSignatureConfig(
     val promptSubtitle: String? = null,
     val promptDescription: String? = null,
     val cancelButtonText: String? = null,
+    val fallbackButtonText: String? = null,
     val allowDeviceCredentials: Boolean? = null
 )
 
@@ -177,6 +180,7 @@ internal data class DecryptConfig(
     val promptSubtitle: String? = null,
     val promptDescription: String? = null,
     val cancelButtonText: String? = null,
+    val fallbackButtonText: String? = null,
     val allowDeviceCredentials: Boolean? = null,
     val info: ByteArray? = null
 )
@@ -185,6 +189,7 @@ internal data class SimplePromptConfig(
     val subtitle: String? = null,
     val description: String? = null,
     val cancelButtonText: String? = null,
+    val fallbackButtonText: String? = null,
     val allowDeviceCredentials: Boolean? = null,
     val biometricStrength: BiometricStrength? = null
 )

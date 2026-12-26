@@ -106,7 +106,7 @@ The Android 3.x ECIES sender derives an AES-128 key and IV. The old Android 2.x 
 ## Check the release on devices
 
 - Install a version 2 build, enroll default and named keys and save public keys and test ciphertext. Upgrade in place and compare aliases and signatures. Verify that duplicate enrollment with `failIfExists` protects the registration.
-- Check cancellation, credential fallback, enrollment changes, lockout, invalidation and recovery on representative devices. Treat unknown policy fields as unknown. Use `requireAuthentication: false` only for operations that can run without user presence.
+- Check cancellation, credential fallback, enrollment changes, lockout, invalidation and recovery on representative devices. Cancel the prompt while replacing a key, then confirm that the old key still signs and decrypts. If you set `fallbackButtonText`, tap that button in each flow that offers it. Treat unknown policy fields as unknown. Use `requireAuthentication: false` only for operations that can run without user presence.
 - Test signed challenge verification with a changed payload and a consumed nonce. Verify required Android attestation and StrongBox policies on eligible and ineligible hardware.
 - If opting into X-Wing, test builds with each provider setting, a wrong `info` and a modified tag. Retain a supported provider while any X-Wing ciphertext is in use. Restore provider support before replacing a key that appears unavailable.
 - Retry temporary store failures. Do not erase the server registration based on an exception or a failed deletion. See the [API and recovery notes](./README.md#hooks-and-errors).

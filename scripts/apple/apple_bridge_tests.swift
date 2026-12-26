@@ -28,6 +28,28 @@ struct AppleBridgeTests {
         precondition((try? Bridge.creation(["enableDecryption": false])) == nil)
         precondition((try? Bridge.creation(["requireAuthentication": 0])) == nil)
         precondition((try? Bridge.decryption(["info": [256]])) == nil)
+
+        // Every prompt takes the same button options.
+        let prompt: NSDictionary = ["cancelButtonText": "Close", "fallbackButtonText": "Use password"]
+        let prompting = NSMutableDictionary(dictionary: prompt)
+        prompting["allowDeviceCredentials"] = true
+        let created = try Bridge.creation(prompt)
+        precondition(created.cancelButtonText == "Close" && created.fallbackButtonText == "Use password")
+        let signing = try Bridge.signing(prompting)
+        precondition(signing.cancelButtonText == "Close" && signing.fallbackButtonText == "Use password")
+        precondition(signing.allowDeviceCredentials == true)
+        let decrypting = try Bridge.decryption(prompting)
+        precondition(decrypting.cancelButtonText == "Close" && decrypting.fallbackButtonText == "Use password")
+        precondition(decrypting.allowDeviceCredentials == true && decrypting.info == nil)
+        let simple = try Bridge.simplePrompt(prompting)
+        precondition(simple.cancelButtonText == "Close" && simple.fallbackButtonText == "Use password")
+        precondition(simple.allowDeviceCredentials == true)
+        for config: NSDictionary? in [nil, [:], ["fallbackButtonText": NSNull(), "allowDeviceCredentials": NSNull()]] {
+            let empty = try Bridge.signing(config)
+            precondition(empty.fallbackButtonText == nil && empty.allowDeviceCredentials == nil)
+        }
+        precondition((try? Bridge.signing(["allowDeviceCredentials": 1])) == nil)
+        precondition(Bridge.result(SignatureResult(code: .userFallback))["code"] as? String == "userFallback")
         for bad: NSArray in [[true], [1.5], [-1], [256], [NSNull()], ["1"]] {
             precondition((try? Bridge.bytes(bad)) == nil)
         }

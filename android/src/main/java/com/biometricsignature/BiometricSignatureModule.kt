@@ -141,6 +141,7 @@ private fun ReadableMap.keysConfig(): CreateKeysConfig {
         promptSubtitle = string("promptSubtitle"),
         promptDescription = string("promptDescription"),
         cancelButtonText = string("cancelButtonText"),
+        fallbackButtonText = string("fallbackButtonText"),
         failIfExists = flag("failIfExists"),
         requireAuthentication = flag("requireAuthentication"),
         attestationChallenge = if (mode == AttestationMode.DISABLED) null else array("attestationChallenge")?.bytes(),
@@ -152,6 +153,7 @@ private fun ReadableMap.signatureConfig() = CreateSignatureConfig(
     promptSubtitle = string("promptSubtitle"),
     promptDescription = string("promptDescription"),
     cancelButtonText = string("cancelButtonText"),
+    fallbackButtonText = string("fallbackButtonText"),
     allowDeviceCredentials = flag("allowDeviceCredentials")
 )
 
@@ -159,6 +161,7 @@ private fun ReadableMap.decryptConfig() = DecryptConfig(
     promptSubtitle = string("promptSubtitle"),
     promptDescription = string("promptDescription"),
     cancelButtonText = string("cancelButtonText"),
+    fallbackButtonText = string("fallbackButtonText"),
     allowDeviceCredentials = flag("allowDeviceCredentials"),
     info = array("info")?.bytes()
 )
@@ -167,6 +170,7 @@ private fun ReadableMap.promptConfig() = SimplePromptConfig(
     subtitle = string("subtitle"),
     description = string("description"),
     cancelButtonText = string("cancelButtonText"),
+    fallbackButtonText = string("fallbackButtonText"),
     allowDeviceCredentials = flag("allowDeviceCredentials"),
     biometricStrength = string("biometricStrength")?.let { choice<BiometricStrength>(it) }
 )
